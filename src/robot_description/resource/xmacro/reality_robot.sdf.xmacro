@@ -27,8 +27,8 @@
 
         <!-- MID360 Agras 与普通 MID360 固定在同一支架上 -->
         <joint name="mid360agras_joint" type="fixed">
-            <pose relative_to="front_mid360">0 -0.0855 -0.0875 ${pi/2} ${-pi/2} 0</pose>
-            <parent>front_mid360</parent>
+            <pose relative_to="gimbal_yaw">0.00656 -0.17075 0.09272 ${pi/4} 0 0</pose>
+            <parent>gimbal_yaw</parent>
             <child>agras_mid360</child>
         </joint>
 

@@ -60,7 +60,7 @@ Visualization Manager:
         Value: robot_description
       Enabled: true
       Links:
-        All Links Enabled: false
+        All Links Enabled: true
         Expand Joint Details: false
         Expand Link Details: false
         Expand Tree: false
@@ -123,7 +123,7 @@ Visualization Manager:
           Alpha: 1
           Show Axes: false
           Show Trail: false
-          Value: false
+          Value: true
         front_industrial_camera_optical_frame:
           Alpha: 1
           Show Axes: false
@@ -147,7 +147,7 @@ Visualization Manager:
           Alpha: 1
           Show Axes: false
           Show Trail: false
-          Value: false
+          Value: true
         gimbal_pitch_odom:
           Alpha: 1
           Show Axes: false
@@ -156,7 +156,7 @@ Visualization Manager:
           Alpha: 1
           Show Axes: false
           Show Trail: false
-          Value: false
+          Value: true
         gimbal_yaw_odom:
           Alpha: 1
           Show Axes: false
@@ -180,7 +180,7 @@ Visualization Manager:
           Alpha: 1
           Show Axes: false
           Show Trail: false
-          Value: false
+          Value: true
       Mass Properties:
         Inertia: false
         Mass: false
@@ -269,9 +269,10 @@ Visualization Manager:
             gimbal_yaw_odom:
               gimbal_pitch_odom:
                 gimbal_yaw:
+                  agras_mid360:
+                    {}
                   front_mid360:
-                    agras_mid360:
-                      {}
+                    {}
                   gimbal_pitch:
                     front_industrial_camera:
                       front_industrial_camera_optical_frame:
@@ -323,7 +324,7 @@ Visualization Manager:
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
-    Fixed Frame: front_mid360
+    Fixed Frame: chassis
     Frame Rate: 30
   Name: root
   Tools:
@@ -341,25 +342,25 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 0.6745387315750122
+      Distance: 0.8333283066749573
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: -0.004148063715547323
-        Y: -0.06843705475330353
-        Z: -0.017728349193930626
+        X: -0.07761122286319733
+        Y: -0.005134918726980686
+        Z: 0.3437197208404541
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Pitch: 0.3635786175727844
+      Pitch: -0.21642084419727325
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz)
-      Yaw: 3.5642266273498535
+      Yaw: 0.019234314560890198
     Saved: ~
 Window Geometry:
   Displays:
