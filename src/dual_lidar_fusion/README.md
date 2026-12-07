@@ -66,7 +66,9 @@ systemctl status lidar-ptp@enp1s0.service lidar-ptp-guard@enp1s0.service
 
 实车 Launch 在 `dual`、`auto` 模式下自动发布当前命名空间的 `lidar_fusion/sync_verified`，继承 `ROS_DOMAIN_ID`（本车使用 6）。状态文件缺失、过期或有数据流失锁时，验证为假。`auto` 使用主雷达，`dual` 等待有效双路数据。`single` 无需配置 PTP。
 
-下面的独立实验入口只启动融合或建图。使用该入口时，另开一个已加载工作区的 ROS 终端发布验证状态，话题前缀与实验命名空间一致。
+Point-LIO 实验入口在 `auto`、`dual` 模式下自动启动校时验证状态发布节点，读取 `/run/lidar-ptp/state.json`，并向实验命名空间内的 `lidar_fusion/sync_verified` 发布验证状态。`single` 模式不启动该节点。独立运行 `fusion.launch.py` 时，仍需另开一个已加载工作区的 ROS 终端发布验证状态，话题前缀与融合节点命名空间一致。
+
+从手动状态发布切换到 Point-LIO 实验入口时，先退出同命名空间中旧的验证状态发布进程，避免重复发布。
 
 ```bash
 export ROS_DOMAIN_ID=6
@@ -172,7 +174,7 @@ rviz2 -d src/dual_lidar_fusion/rviz/fusion_preview.rviz
 | `mode`、`output_topic` | 空 | 传值时覆盖 YAML 的同名参数。 |
 | `publish_pointcloud2`、`pointcloud2_topic` | 空 | 传值时覆盖 YAML 的同名参数。开关接受 `true` 或 `false`。 |
 
-[`point_lio_experiment.launch.py`](launch/point_lio_experiment.launch.py) 同时启动融合节点和 Point-LIO，供独立建图及与单雷达对照。
+[`point_lio_experiment.launch.py`](launch/point_lio_experiment.launch.py) 同时启动融合节点和 Point-LIO，并在 `auto`、`dual` 模式下启动同命名空间的校时验证状态发布节点，供独立建图及与单雷达对照。驱动、TF 和宿主机 PTP 监测服务仍需分别启动。
 
 | 参数 | 默认值 | 作用 |
 | --- | --- | --- |

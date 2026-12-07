@@ -3,6 +3,7 @@ from pathlib import Path
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.conditions import LaunchConfigurationNotEquals
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -51,7 +52,16 @@ def launch_experiment(context):
         parameters=point_lio_parameters,
         output='screen',
     )
-    return [fusion, point_lio]
+    ptp_guard = Node(
+        package='dual_lidar_fusion',
+        executable='mid360_ptp_guard',
+        namespace=namespace,
+        arguments=['publish', '--state', '/run/lidar-ptp/state.json',
+                   '--topic', 'lidar_fusion/sync_verified'],
+        condition=LaunchConfigurationNotEquals('mode', 'single'),
+        output='screen',
+    )
+    return [ptp_guard, fusion, point_lio]
 
 
 def generate_launch_description():
