@@ -191,6 +191,47 @@ def test_mode(mode, *, use_default=False, mirror_enabled=True):
                 assert all(m.point_num == 2 for m in received[count:])
                 if mode == 'auto':
                     assert len(received) > count
+                    # An isolated future frame must not become the new baseline.
+                    primary.publish(packet(100))
+                    pump(.05)
+                    count = len(received)
+                    frames(25, 30, agras=False)
+                    pump(.2)
+                    assert len(received) > count
+                    assert all(m.timebase < BASE + 100 * WINDOW for m in received)
+
+                    # A real clock change should resume after three consistent frames.
+                    count = len(received)
+                    frames(100, 102, agras=False)
+                    pump(.2)
+                    assert len(received) == count
+                    frames(102, 107, agras=False)
+                    wait_for(lambda: len(received) > count)
+                    assert all(m.timebase >= BASE + 102 * WINDOW and m.point_num == 2
+                               for m in received[count:])
+
+                    # The second LiDAR may change clock later. Only fresh PTP
+                    # verification allows the recovered streams to merge again.
+                    count = len(received)
+                    frames(107, 112)
+                    pump(.2)
+                    assert len(received) > count
+                    assert all(m.point_num == 2 for m in received[count:])
+                    count = len(received)
+                    frames(112, 117, verified=True)
+                    wait_for(lambda: any(m.point_num == 4 for m in received[count:]))
+                    pump(.2)
+
+                    # Recover the input clock on rollback while guarding the
+                    # already published timeline until the new one catches up.
+                    count = len(received)
+                    frames(60, 66, agras=False)
+                    wait_for(lambda: diagnostics and any(
+                        e.key == 'waiting_for_output_time' and e.value == 'true'
+                        for e in diagnostics[-1].status[0].values))
+                    assert len(received) == count
+                    frames(66, 124, agras=False)
+                    wait_for(lambda: len(received) > count)
                 if mode == 'dual':
                     # A point from an input frame may belong to the next common window.
                     long_frame = packet(25)

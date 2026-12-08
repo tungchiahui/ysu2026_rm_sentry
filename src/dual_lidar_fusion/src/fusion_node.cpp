@@ -36,6 +36,7 @@ constexpr Stamp kNsPerMs = 1'000'000;
 constexpr Stamp kNsPerSec = 1'000'000'000;
 constexpr Stamp kMaxStamp =
   (static_cast<Stamp>(std::numeric_limits<int32_t>::max()) + 1) * kNsPerSec - 1;
+constexpr unsigned kClockRecoveryFrames = 3;
 
 struct TimedPoint
 {
@@ -50,10 +51,18 @@ struct Window
   bool overflow = false;
 };
 
+struct ClockRecovery
+{
+  Stamp start;
+  Clock::time_point received;
+  unsigned frames = 1;
+};
+
 struct Input
 {
   Stamp last_start = -1;
   Clock::time_point last_received;
+  std::optional<ClockRecovery> recovery;
   std::map<Stamp, Window> windows;
   uint64_t frames = 0;
   uint64_t points = 0;
@@ -172,7 +181,8 @@ public:
 private:
   bool verified(Clock::time_point now) const
   {
-    return sync_last_ && now - *sync_last_ <= sync_timeout_;
+    return !inputs_[0].recovery && !inputs_[1].recovery &&
+           sync_last_ && now - *sync_last_ <= sync_timeout_;
   }
 
   bool valid(const Cloud & msg, size_t source) const
@@ -193,6 +203,77 @@ private:
     });
   }
 
+  bool acceptClock(Stamp start, Clock::time_point now, size_t source)
+  {
+    auto & input = inputs_[source];
+    if (input.last_start < 0) {
+      return true;
+    }
+
+    const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      now - input.last_received).count();
+    const bool live_clock = !get_clock()->ros_time_is_active();
+    const Stamp step = start - input.last_start;
+    const bool jump = step < -input_span_ns_ ||
+      (live_clock && step - elapsed > max_clock_step_ns_);
+    if (!jump && step > 0) {
+      // An isolated bad frame can be followed by a frame on the original clock.
+      if (input.recovery) {
+        input.recovery.reset();
+        sync_last_.reset();
+      }
+      return true;
+    }
+
+    if (!input.recovery) {
+      if (jump) {
+        input.recovery = ClockRecovery{start, now};
+        sync_last_.reset();
+        ++clock_resets_;
+        for (auto & pending : inputs_) {
+          pending.windows.clear();
+        }
+        // Only published windows constrain the timestamps of downstream consumers.
+        last_closed_ = last_published_;
+        active_ = "waiting";
+        RCLCPP_WARN(
+          get_logger(), "%s LiDAR timestamp jump: stamp step %.3f ms, receive step %.3f ms",
+          source == 0 ? "Primary" : "Secondary",
+          static_cast<double>(step) / kNsPerMs, static_cast<double>(elapsed) / kNsPerMs);
+      }
+      return false;
+    }
+
+    auto & candidate = *input.recovery;
+    const Stamp candidate_step = start - candidate.start;
+    const auto candidate_elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+      now - candidate.received).count();
+    const Stamp candidate_skew = candidate_step - candidate_elapsed;
+    if (candidate_step <= 0 ||
+      (live_clock && (candidate_skew < -max_clock_step_ns_ || candidate_skew > max_clock_step_ns_)))
+    {
+      candidate = ClockRecovery{start, now};
+      return false;
+    }
+    candidate.start = start;
+    candidate.received = now;
+    if (++candidate.frames < kClockRecoveryFrames) {
+      return false;
+    }
+
+    input.recovery.reset();
+    sync_last_.reset();
+    RCLCPP_INFO(
+      get_logger(), "%s LiDAR timestamp baseline recovered",
+      source == 0 ? "Primary" : "Secondary");
+    if (source == 0 && last_published_ && start - start % window_ns_ <= *last_published_) {
+      waiting_for_output_time_ = true;
+      RCLCPP_WARN(
+        get_logger(), "LiDAR timestamps precede published output; restart mapping if the clock cannot catch up");
+    }
+    return true;
+  }
+
   void receive(const Cloud & msg, size_t source)
   {
     const auto now = Clock::now();
@@ -204,16 +285,7 @@ private:
       return;
     }
     const Stamp start = static_cast<Stamp>(msg.timebase) + (source == 0 ? 0 : secondary_offset_ns_);
-    const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-      now - input.last_received).count();
-    const bool clock_jump = input.last_start >= 0 &&
-      (start < input.last_start - input_span_ns_ ||
-      (!get_clock()->ros_time_is_active() && start - input.last_start - elapsed > max_clock_step_ns_));
-    if (clock_jump) {
-      sync_last_.reset();
-      ++clock_resets_;
-    }
-    if (clock_jump || start < 0 || start > kMaxStamp - input_span_ns_ || start <= input.last_start) {
+    if (start < 0 || start > kMaxStamp - input_span_ns_) {
       ++input.rejected_frames;
       return;
     }
@@ -231,8 +303,18 @@ private:
       }
     }
 
+    if (!acceptClock(start, now, source)) {
+      ++input.rejected_frames;
+      return;
+    }
     input.last_start = start;
     input.last_received = now;
+    if (source == 0 && waiting_for_output_time_) {
+      waiting_for_output_time_ = start - start % window_ns_ <= *last_published_;
+      if (waiting_for_output_time_) {
+        return;
+      }
+    }
     for (auto point : msg.points) {
       const Stamp time = start + point.offset_time;
       const Stamp key = time - time % window_ns_;
@@ -311,6 +393,7 @@ private:
           pointcloud2_->publish(buildPointCloud2(*output));
         }
         output_->publish(std::move(output));
+        last_published_ = key;
         active_ = verified_pair ? "dual" : "single";
         verified_pair ? ++dual_windows_ : ++single_windows_;
       } else {
@@ -416,7 +499,13 @@ private:
     status.level = mode_ == "single" ? Diagnostic::OK : Diagnostic::WARN;
     status.message = mode_ == "single" ? "Primary only" :
       (gate ? "Waiting for a valid dual window" : "No verified common time source");
-    if (mode_ != "single" && gate && active_ == "dual") {
+    if (waiting_for_output_time_) {
+      status.level = Diagnostic::WARN;
+      status.message = "Waiting for LiDAR time to pass the last published window";
+    } else if (inputs_[0].recovery || inputs_[1].recovery) {
+      status.level = Diagnostic::WARN;
+      status.message = "Recovering LiDAR time after a clock jump";
+    } else if (mode_ != "single" && gate && active_ == "dual") {
       status.level = Diagnostic::OK;
       status.message = "Dual input active";
     }
@@ -428,12 +517,14 @@ private:
     add("mode", mode_);
     add("active_output", active_);
     add("time_sync_verified", gate ? "true" : "false");
+    add("waiting_for_output_time", waiting_for_output_time_ ? "true" : "false");
     for (size_t i = 0; i < inputs_.size(); ++i) {
       const auto prefix = i == 0 ? std::string("primary.") : std::string("secondary.");
       const auto & input = inputs_[i];
       add(prefix + "frames", std::to_string(input.frames));
       add(prefix + "points", std::to_string(input.points));
       add(prefix + "rejected_frames", std::to_string(input.rejected_frames));
+      add(prefix + "clock_recovering", input.recovery ? "true" : "false");
       add(prefix + "late_points", std::to_string(input.late_points));
       add(prefix + "buffer_dropped_windows", std::to_string(input.dropped_windows));
     }
@@ -461,6 +552,8 @@ private:
   uint8_t fused_lidar_id_;
   Milliseconds max_wait_, sync_timeout_;
   std::optional<Stamp> last_closed_;
+  std::optional<Stamp> last_published_;
+  bool waiting_for_output_time_ = false;
   std::optional<Clock::time_point> sync_last_;
   Clock::time_point sync_since_;
   uint64_t tf_failures_ = 0, clock_resets_ = 0, overflow_points_ = 0;

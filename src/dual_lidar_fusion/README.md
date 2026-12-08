@@ -154,7 +154,7 @@ rviz2 -d src/dual_lidar_fusion/rviz/fusion_preview.rviz
 | `max_wait_ms` | `120` | 从收到窗口中首个主路点起最多等待的时间，范围 1–2000 ms。到期按当前模式输出主路或丢弃未匹配的窗口。 |
 | `min_window_overlap_ms` | `0` | 同一窗口内两路采样时间覆盖区间至少需要重叠的毫秒数。`0` 允许端点刚好相接，仍要求两路覆盖区间相交。 |
 | `max_input_span_ms` | `150` | 每条输入里允许的最大 `offset_time`，范围 1–1000 ms。超过上限会拒收整帧。 |
-| `max_clock_step_ms` | `1000` | 使用实时时钟时，比较相邻帧的采样时间增量和接收间隔。前者超出后者的差大于该阈值时，拒收该帧并撤销当前时钟验证。范围 1–10000 ms。 |
+| `max_clock_step_ms` | `1000` | 使用实时时钟时，采样时间增量比接收间隔多出该阈值时，判定为时钟跳变。向后跳超过 `max_input_span_ms` 也会触发恢复。范围 1–10000 ms。 |
 | `secondary_time_offset_ns` | `0` | 经标定的副路时间修正，单位纳秒。正值把副路时间向后移，绝对值须小于 1000000000。 |
 | `max_buffered_windows` | `8` | 每路最多保留的待处理窗口，范围 2–64。超限时淘汰最早的窗口。 |
 | `max_points_per_window` | `100000` | 单路每个窗口的最大点数，也是单条输入的点数上限，范围 1–1000000。溢出窗口不用于正式点云。 |
@@ -162,6 +162,8 @@ rviz2 -d src/dual_lidar_fusion/rviz/fusion_preview.rviz
 | `fused_lidar_id` | `0` | 写入正式输出 CustomMsg 的 `lidar_id`，范围 0–255。单路和双路使用相同 ID。 |
 
 默认每秒发布一次诊断。用 `active_output` 区分 `single`、`dual` 和 `waiting`，用 `time_sync_verified` 确认时钟状态。用 `last_output_points` 和各类窗口计数核对点数及回退情况，用 `tf_failures` 排查外参 TF，用 `last_queue_wait_ms` 和 `last_build_ms` 查看等待和组帧时间。窗口内首点差 `last_window_start_delta_ms` 用于评估组帧，逐点采样对齐误差用共视运动目标测量。
+
+发生时钟跳变时，融合节点清除未发布的窗口。单帧异常后可以接回原时间线，持续跳变则在连续三帧时间稳定后重建基准。恢复双路输出需要重新收到 PTP 有效状态。`clock_resets` 按跳变事件计数，`primary.clock_recovering` 和 `secondary.clock_recovering` 显示哪路正在重建基准。若主路时间回退到已发布窗口之前，`waiting_for_output_time` 为真且正式输出暂停。若时钟无法追上已发布时间，需重启融合与建图链路。
 
 ### Launch 参数
 
