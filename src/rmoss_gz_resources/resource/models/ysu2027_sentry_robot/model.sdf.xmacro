@@ -12,10 +12,10 @@
     <!-- gimbal_pitch 相对于 gimbal_yaw 的高度差 -->
     <xmacro_define_value name="gimbal_pitch_height" value="0.09641" />
 
-    <!--ysu2026_sentry_robot model-->
-    <model name="ysu2026_sentry_robot">
+    <!--ysu2027_sentry_robot model-->
+    <model name="ysu2027_sentry_robot">
         <pose>0 0 0.15 0 0 0</pose>
-        <xmacro_block name="ysu2026_sentry_robot" sticker_type="${global_armor_sticker_type}" chassis_height="${chassis_height}" gimbal_yaw_height="${gimbal_yaw_height}" gimbal_pitch_height="${gimbal_pitch_height}"/>
+        <xmacro_block name="ysu2027_sentry_robot" sticker_type="${global_armor_sticker_type}" chassis_height="${chassis_height}" gimbal_yaw_height="${gimbal_yaw_height}" gimbal_pitch_height="${gimbal_pitch_height}"/>
         <!--plugins-->
         <!--plugin for light bar-->
         <plugin filename="LightBarController" name="ignition::gazebo::systems::LightBarController">

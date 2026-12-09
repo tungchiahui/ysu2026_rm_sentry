@@ -9,8 +9,8 @@
 	<!-- 底盘距离水平地面的高度 -->
 	<!-- gimbal_yaw 相对于底盘的 z 轴安装偏移 -->
 	<!-- gimbal_pitch 相对于 gimbal_yaw 的高度差 -->
-	<!--ysu2026_sentry_robot model-->
-	<model name="ysu2026_sentry_robot">
+	<!--ysu2027_sentry_robot model-->
+	<model name="ysu2027_sentry_robot">
 		<pose>0 0 0.15 0 0 0</pose>
 		<link name="base_footprint"/>
 		<joint name="base_to_chassis" type="fixed">

@@ -4,9 +4,9 @@
     <xmacro_include uri="model://rm21_armor_module/rm21_armor_module.def.xmacro" />
     <xmacro_include uri="model://rm21_light_indicator_module/rm21_light_indicator_module.def.xmacro" />
     <xmacro_include uri="model://rm21_speed_monitor_module/rm21_speed_monitor_module.def.xmacro" />
-    <xmacro_include uri="model://ysu2026_sentry_robot/chassis_wheel.def.xmacro" />
-    <!--macro defination: ysu2026_sentry_robot-->
-    <xmacro_define_block name="ysu2026_sentry_robot" params="sticker_type chassis_height gimbal_pitch_height gimbal_yaw_height">
+    <xmacro_include uri="model://ysu2027_sentry_robot/chassis_wheel.def.xmacro" />
+    <!--macro defination: ysu2027_sentry_robot-->
+    <xmacro_define_block name="ysu2027_sentry_robot" params="sticker_type chassis_height gimbal_pitch_height gimbal_yaw_height">
         <link name="base_footprint"/>
         <joint name="base_to_chassis" type="fixed">
             <pose>0 0 ${chassis_height} 0 0 0</pose>
