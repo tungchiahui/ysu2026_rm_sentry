@@ -250,6 +250,8 @@ Visualization Manager:
       Tree:
         base_footprint:
           chassis:
+            agras_mid360:
+              {}
             armor_support_frame_0:
               armor_0:
                 {}
@@ -264,15 +266,13 @@ Visualization Manager:
                 {}
             front_left_wheel:
               {}
+            front_mid360:
+              {}
             front_right_wheel:
               {}
             gimbal_yaw_odom:
               gimbal_pitch_odom:
                 gimbal_yaw:
-                  agras_mid360:
-                    {}
-                  front_mid360:
-                    {}
                   gimbal_pitch:
                     front_industrial_camera:
                       front_industrial_camera_optical_frame:
@@ -342,7 +342,7 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 0.9730173349380493
+      Distance: 1.470211148262024
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
@@ -357,10 +357,10 @@ Visualization Manager:
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Pitch: 0.013579717837274075
+      Pitch: 0.09857970476150513
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz)
-      Yaw: 6.272377967834473
+      Yaw: 0.03419234976172447
     Saved: ~
 Window Geometry:
   Displays:
