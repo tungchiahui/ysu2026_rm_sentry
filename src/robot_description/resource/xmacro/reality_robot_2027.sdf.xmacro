@@ -22,12 +22,19 @@
         <pose>0 0 0.15 0 0 0</pose>
         <xmacro_block name="ysu2027_sentry_robot" sticker_type="${global_armor_sticker_type}" chassis_height="${chassis_height}" gimbal_yaw_height="${gimbal_yaw_height}" gimbal_pitch_height="${gimbal_pitch_height}"/>
 
-        <!--livox-->
-        <xmacro_block name="livox" prefix="front_" parent="chassis" pose="-0.19207 -0.19156 0.15447 0 0 0" update_rate="20" samples="1875"/>
+        <!-- 普通 MID360：右后方，向外倾斜 45° -->
+        <xmacro_block
+            name="livox"
+            prefix="front_"
+            parent="chassis"
+            pose="-0.19207 -0.19156 0.15447 0 ${pi/4} ${-3*pi/4}"
+            update_rate="20"
+            samples="1875"
+        />
 
-        <!-- MID360 Agras 与普通 MID360 固定在同一支架上 -->
+        <!-- MID360 Agras：左前方，向外倾斜 45° -->
         <joint name="mid360agras_joint" type="fixed">
-            <pose relative_to="chassis">0.18913 0.18963 0.15698 0 0 0</pose>
+            <pose relative_to="chassis">0.18913 0.18963 0.15698 0 ${pi/4} ${pi/4}</pose>
             <parent>chassis</parent>
             <child>agras_mid360</child>
         </joint>
