@@ -126,20 +126,20 @@ class Serial_Node: public rclcpp::Node
     }
 
   private:
-    void handle_joint_state(fp32 abs_roll,fp32 abs_pitch,fp32 abs_yaw,fp32 rel_pitch,fp32 rel_yaw)
+    void handle_joint_state(fp32 rel_pitch,fp32 rel_yaw)
     {
       //先搞时间戳
       const auto stamp = this->now();
 
       sensor_msgs::msg::JointState msg_jointstate;
-      sensor_msgs::msg::Imu msg_imu;
+      // sensor_msgs::msg::Imu msg_imu;
 
       // 北极熊 IMU 的参考 frame
-      msg_imu.header.frame_id = "gimbal_pitch_odom";
+      // msg_imu.header.frame_id = "gimbal_pitch_odom";
 
       //优先级必须很高
       msg_jointstate.header.stamp = stamp;
-      msg_imu.header.stamp = stamp;
+      // msg_imu.header.stamp = stamp;
 
       msg_jointstate.name = {
           "gimbal_pitch_joint",      // 小pitch
@@ -155,20 +155,20 @@ class Serial_Node: public rclcpp::Node
                 0.0                           // 固定层
       };
 
-      tf2::Quaternion q;
+      // tf2::Quaternion q;
 
-      q.setRPY(static_cast<fp64>(abs_roll), static_cast<fp64>(abs_pitch), static_cast<fp64>(abs_yaw));
+      // q.setRPY(static_cast<fp64>(abs_roll), static_cast<fp64>(abs_pitch), static_cast<fp64>(abs_yaw));
 
-      msg_imu.orientation.x = q.x();
-      msg_imu.orientation.y = q.y();
-      msg_imu.orientation.z = q.z();
-      msg_imu.orientation.w = q.w();
+      // msg_imu.orientation.x = q.x();
+      // msg_imu.orientation.y = q.y();
+      // msg_imu.orientation.z = q.z();
+      // msg_imu.orientation.w = q.w();
 
       joint_state_pub_->publish(msg_jointstate);
-      imu_pub_->publish(msg_imu);
+      // imu_pub_->publish(msg_imu);
 
       RCLCPP_DEBUG(this->get_logger(),"[RX gimbal_joint_state] pitch=%.3f yaw=%.3f",rel_pitch,rel_yaw);
-      RCLCPP_DEBUG(this->get_logger(),"[RX imu] roll=%.3f pitch=%.3f yaw=%.3f",abs_roll,abs_pitch,abs_yaw);
+      // RCLCPP_DEBUG(this->get_logger(),"[RX imu] roll=%.3f pitch=%.3f yaw=%.3f",abs_roll,abs_pitch,abs_yaw);
     }
 
     void serial_receive_callback(std::span<const uint8_t> msg)
