@@ -22,12 +22,12 @@
         <pose>0 0 0.15 0 0 0</pose>
         <xmacro_block name="ysu2027_sentry_robot" sticker_type="${global_armor_sticker_type}" chassis_height="${chassis_height}" gimbal_yaw_height="${gimbal_yaw_height}" gimbal_pitch_height="${gimbal_pitch_height}"/>
 
-        <!-- 普通 MID360：右后方，向外倾斜 45° -->
+        <!-- 普通 MID360：左前方，向外倾斜 45° -->
         <xmacro_block
             name="livox"
             prefix="front_"
             parent="chassis"
-            pose="0.18789 0.18789 0.13221 0 ${pi/4} ${-3*pi/4}"
+            pose="0.18789 0.18789 0.13221 0 ${pi/4} ${pi/4}"
             update_rate="20"
             samples="1875"
         />
