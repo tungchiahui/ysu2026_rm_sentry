@@ -14,6 +14,9 @@
 
 #include "fake_vel_transform/fake_vel_transform.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include "tf2/utils.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 
@@ -22,6 +25,9 @@ namespace fake_vel_transform
 
 constexpr double EPSILON = 1e-5;
 constexpr double CONTROLLER_TIMEOUT = 0.5;
+constexpr auto COMMAND_TIMEOUT = std::chrono::milliseconds(200);
+constexpr auto SIM_CLOCK_TIMEOUT = std::chrono::milliseconds(500);
+constexpr double MAX_ANGULAR_SPEED = 3.0;
 
 FakeVelTransform::FakeVelTransform(const rclcpp::NodeOptions & options)
 : Node("fake_vel_transform", options)
@@ -75,11 +81,15 @@ FakeVelTransform::FakeVelTransform(const rclcpp::NodeOptions & options)
   // 50Hz Timer to send transform from `robot_base_frame` to `fake_robot_base_frame`
   timer_ = this->create_wall_timer(
     std::chrono::milliseconds(20), std::bind(&FakeVelTransform::publishTransform, this));
+  velocity_timer_ = this->create_wall_timer(
+    std::chrono::milliseconds(20), std::bind(&FakeVelTransform::publishVelocity, this));
 }
 
 void FakeVelTransform::cmdSpinCallback(const example_interfaces::msg::Float32::SharedPtr msg)
 {
-  spin_speed_ = msg->data;
+  std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
+  spin_speed_ = std::isfinite(msg->data) ? msg->data : 0.0f;
+  spin_expiry_ = Clock::now() + COMMAND_TIMEOUT;
 }
 
 void FakeVelTransform::odometryCallback(const nav_msgs::msg::Odometry::ConstSharedPtr & msg)
@@ -90,19 +100,52 @@ void FakeVelTransform::odometryCallback(const nav_msgs::msg::Odometry::ConstShar
   }
 }
 
+// Called with cmd_vel_mutex_ held. Only navigation follows the simulation clock.
+FakeVelTransform::NavTime FakeVelTransform::navigationTime(Clock::time_point wall_now)
+{
+  const bool sim = get_clock()->ros_time_is_active();
+  const auto now = sim ? NavTime(this->now().nanoseconds())
+                       : std::chrono::duration_cast<NavTime>(wall_now.time_since_epoch());
+  const bool stalled = sim && wall_now - last_clock_update_ >= SIM_CLOCK_TIMEOUT;
+  if (sim != using_sim_time_ || now < last_nav_time_ || stalled) {
+    // Do not replay pending or transformed motion across clock resets or pauses.
+    latest_cmd_vel_.reset();
+    nav_expiry_ = {};
+  }
+  if (sim != using_sim_time_ || now != last_nav_time_) {
+    last_clock_update_ = wall_now;
+    last_nav_time_ = now;
+    using_sim_time_ = sim;
+  } else if (stalled) {
+    return NavTime::zero();
+  }
+  return now;
+}
+
 void FakeVelTransform::cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg)
 {
   std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
+  const auto now = navigationTime(Clock::now());
   const bool is_zero_vel = std::abs(msg->linear.x) < EPSILON && std::abs(msg->linear.y) < EPSILON &&
                            std::abs(msg->angular.z) < EPSILON;
   if (
-    is_zero_vel ||
-    (rclcpp::Clock().now() - last_controller_activate_time_).seconds() > CONTROLLER_TIMEOUT) {
-    // If received velocity cannot be synchronized, publish it directly
-    auto aft_tf_vel = transformVelocity(msg, current_robot_base_angle_);
-    cmd_vel_chassis_pub_->publish(aft_tf_vel);
+    now == NavTime::zero() || is_zero_vel || !std::isfinite(msg->linear.x) ||
+    !std::isfinite(msg->linear.y) || !std::isfinite(msg->angular.z)) {
+    // A delayed sync must not restore motion after a stop.
+    latest_cmd_vel_.reset();
+    nav_velocity_ = geometry_msgs::msg::Twist{};
+    nav_expiry_ = {};
+    return;
+  }
+
+  const auto expiry = now + COMMAND_TIMEOUT;
+  if ((rclcpp::Clock().now() - last_controller_activate_time_).seconds() > CONTROLLER_TIMEOUT) {
+    latest_cmd_vel_.reset();
+    nav_velocity_ = transformVelocity(msg, current_robot_base_angle_);
+    nav_expiry_ = expiry;
   } else {
     latest_cmd_vel_ = msg;
+    pending_nav_expiry_ = expiry;
   }
 }
 
@@ -117,19 +160,39 @@ void FakeVelTransform::syncCallback(
   const nav_msgs::msg::Path::ConstSharedPtr & /*local_plan_msg*/)
 {
   std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
-  geometry_msgs::msg::Twist::SharedPtr current_cmd_vel;
-  {
-    if (!latest_cmd_vel_) {
-      return;
-    }
-    current_cmd_vel = latest_cmd_vel_;
+  current_robot_base_angle_ = tf2::getYaw(odom_msg->pose.pose.orientation);
+  if (!latest_cmd_vel_) {
+    return;
   }
 
-  current_robot_base_angle_ = tf2::getYaw(odom_msg->pose.pose.orientation);
-  float yaw_diff = current_robot_base_angle_;
-  geometry_msgs::msg::Twist aft_tf_vel = transformVelocity(current_cmd_vel, yaw_diff);
+  // Keep the original command deadline, even if synchronization was delayed.
+  nav_velocity_ = transformVelocity(latest_cmd_vel_, current_robot_base_angle_);
+  nav_expiry_ = pending_nav_expiry_;
+  latest_cmd_vel_.reset();
+}
 
-  cmd_vel_chassis_pub_->publish(aft_tf_vel);
+void FakeVelTransform::publishVelocity()
+{
+  geometry_msgs::msg::Twist velocity;
+  {
+    std::lock_guard<std::mutex> lock(cmd_vel_mutex_);
+    const auto now = Clock::now();
+    const auto nav_now = navigationTime(now);
+    const bool nav_valid = nav_now < nav_expiry_ && std::isfinite(nav_velocity_.linear.x) &&
+                           std::isfinite(nav_velocity_.linear.y);
+    if (nav_valid) {
+      velocity = nav_velocity_;
+    }
+    // Preserve init_spin_speed for navigation only until the first explicit spin command.
+    const bool use_initial_spin = nav_valid && spin_expiry_ == Clock::time_point{};
+    if ((now < spin_expiry_ || use_initial_spin) && std::isfinite(spin_speed_)) {
+      velocity.angular.z += spin_speed_;
+    }
+  }
+
+  velocity.angular.z =
+    std::max(-MAX_ANGULAR_SPEED, std::min(MAX_ANGULAR_SPEED, velocity.angular.z));
+  cmd_vel_chassis_pub_->publish(velocity);
 }
 
 void FakeVelTransform::publishTransform()
@@ -148,7 +211,7 @@ geometry_msgs::msg::Twist FakeVelTransform::transformVelocity(
   const geometry_msgs::msg::Twist::SharedPtr & twist, float yaw_diff)
 {
   geometry_msgs::msg::Twist aft_tf_vel;
-  aft_tf_vel.angular.z = twist->angular.z + spin_speed_;
+  aft_tf_vel.angular.z = twist->angular.z;
   aft_tf_vel.linear.x = twist->linear.x * cos(yaw_diff) + twist->linear.y * sin(yaw_diff);
   aft_tf_vel.linear.y = -twist->linear.x * sin(yaw_diff) + twist->linear.y * cos(yaw_diff);
   return aft_tf_vel;

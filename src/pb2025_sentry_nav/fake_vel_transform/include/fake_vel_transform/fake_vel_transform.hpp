@@ -15,6 +15,7 @@
 #ifndef FAKE_VEL_TRANSFORM__FAKE_VEL_TRANSFORM_HPP_
 #define FAKE_VEL_TRANSFORM__FAKE_VEL_TRANSFORM_HPP_
 
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -37,6 +38,9 @@ public:
   explicit FakeVelTransform(const rclcpp::NodeOptions & options);
 
 private:
+  using Clock = std::chrono::steady_clock;
+  using NavTime = std::chrono::nanoseconds;
+  NavTime navigationTime(Clock::time_point wall_now);
   void syncCallback(
     const nav_msgs::msg::Odometry::ConstSharedPtr & odom,
     const nav_msgs::msg::Path::ConstSharedPtr & local_plan);
@@ -44,6 +48,7 @@ private:
   void localPlanCallback(const nav_msgs::msg::Path::ConstSharedPtr & msg);
   void cmdVelCallback(const geometry_msgs::msg::Twist::SharedPtr msg);
   void cmdSpinCallback(example_interfaces::msg::Float32::SharedPtr msg);
+  void publishVelocity();
   void publishTransform();
   geometry_msgs::msg::Twist transformVelocity(
     const geometry_msgs::msg::Twist::SharedPtr & twist, float yaw_diff);
@@ -62,6 +67,7 @@ private:
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
 
   rclcpp::TimerBase::SharedPtr timer_;
+  rclcpp::TimerBase::SharedPtr velocity_timer_;
 
   std::string robot_base_frame_;
   std::string fake_robot_base_frame_;
@@ -70,11 +76,18 @@ private:
   std::string cmd_spin_topic_;
   std::string input_cmd_vel_topic_;
   std::string output_cmd_vel_topic_;
-  float spin_speed_;
 
   std::mutex cmd_vel_mutex_;
+  float spin_speed_{0.0f};
+  Clock::time_point spin_expiry_{};
+  bool using_sim_time_{false};
+  NavTime last_nav_time_{};
+  Clock::time_point last_clock_update_{};
   geometry_msgs::msg::Twist::SharedPtr latest_cmd_vel_;
-  double current_robot_base_angle_;
+  NavTime pending_nav_expiry_{};
+  geometry_msgs::msg::Twist nav_velocity_;
+  NavTime nav_expiry_{};
+  double current_robot_base_angle_{0.0};
   rclcpp::Time last_controller_activate_time_;
 };
 
