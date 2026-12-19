@@ -64,9 +64,10 @@ point_lio:
       plane_thr: 0.1                                    # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
       match_s: 81.0
       ivox_grid_resolution: 0.5
-      # 测量平均值是[0.00423894,0.71588876,0.69592434]经过公式计算得出[-0.04166067, -7.03407005, -6.83785222]
-      gravity: [-0.20841407, 7.01274752, -6.85667819]        # gravity to be aligned # rpy = [0, pi/6, 0]
-      gravity_init: [-0.20841407, 7.01274752, -6.85667819]   # preknown gravity in the first IMU body frame, use when imu_en is False or start from a non-stationary state
+      # 2026-12-19 单 MID360 静置标定，3202 帧平均比力为 [-0.71277962, -0.00819521, 0.69991035] g。
+      # 保持初始雷达坐标系，按 -9.81 * mean_acc / norm(mean_acc) 换算重力（m/s²）。
+      gravity: [6.99938346, 0.08047569, -6.87300916]
+      gravity_init: [6.99938346, 0.08047569, -6.87300916]  # imu_en 为 false 时使用
       extrinsic_T: [ -0.011, -0.02329, 0.04412 ]
       extrinsic_R: [ 1.0, 0.0, 0.0,
                      0.0, 1.0, 0.0,

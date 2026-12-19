@@ -44,7 +44,7 @@
             <visual name="visual">
                 <pose>0 0 0 0 0 ${pi}</pose>
                 <geometry>
-                    <mesh>
+                    <mesh> 
                         <uri>model://mid360/meshes/mid360.dae</uri>
                     </mesh>
                 </geometry>
