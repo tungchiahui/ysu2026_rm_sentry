@@ -27,7 +27,7 @@
             name="livox"
             prefix="front_"
             parent="chassis"
-            pose="0.18789 0.18789 0.13221 0 ${pi/4} ${pi/4}"
+            pose="0.18789 -0.18789 0.13221 0 ${pi/4} ${-pi/4}"
             update_rate="20"
             samples="1875"
         />

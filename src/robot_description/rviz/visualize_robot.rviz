@@ -5,7 +5,6 @@ Panels:
     Property Tree Widget:
       Expanded:
         - /Global Options1
-        - /RobotModel1
         - /TF1
         - /TF1/Frames1
       Splitter Ratio: 0.5029411911964417
@@ -333,25 +332,25 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 0.5864808559417725
+      Distance: 0.8811535239219666
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: 0.09200974553823471
-        Y: 0.16667726635932922
-        Z: 0.31418460607528687
+        X: 0.03180480748414993
+        Y: -0.12697343528270721
+        Z: 0.07512792199850082
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Pitch: 0.5035799741744995
+      Pitch: 0.8435796499252319
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz)
-      Yaw: 3.39235520362854
+      Yaw: 2.9873507022857666
     Saved: ~
 Window Geometry:
   Displays:

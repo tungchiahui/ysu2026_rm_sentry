@@ -5,6 +5,8 @@ Panels:
     Property Tree Widget:
       Expanded:
         - /Global Options1
+        - /TF1
+        - /TF1/Frames1
       Splitter Ratio: 0.5833333134651184
     Tree Height: 250
   - Class: rviz_common/Selection
@@ -55,102 +57,92 @@ Visualization Manager:
       Frames:
         All Enabled: false
         armor_0:
-          Value: true
+          Value: false
         armor_1:
-          Value: true
+          Value: false
         armor_2:
-          Value: true
+          Value: false
         armor_3:
-          Value: true
+          Value: false
         armor_support_frame_0:
-          Value: true
+          Value: false
         armor_support_frame_1:
-          Value: true
+          Value: false
         armor_support_frame_2:
-          Value: true
+          Value: false
         armor_support_frame_3:
-          Value: true
+          Value: false
         base_footprint:
           Value: true
         chassis:
           Value: true
         front_industrial_camera:
-          Value: true
+          Value: false
         front_industrial_camera_optical_frame:
-          Value: true
+          Value: false
         front_left_wheel:
-          Value: true
+          Value: false
         front_mid360:
           Value: true
         front_right_wheel:
-          Value: true
+          Value: false
         gimbal_pitch:
           Value: true
         gimbal_pitch_odom:
-          Value: true
+          Value: false
         gimbal_yaw:
           Value: true
-        gimbal_yaw_fake:
-          Value: true
         gimbal_yaw_odom:
-          Value: true
+          Value: false
         light_indicator:
-          Value: true
-        map:
-          Value: true
-        odom:
-          Value: true
+          Value: false
         rear_left_wheel:
-          Value: true
+          Value: false
         rear_right_wheel:
-          Value: true
+          Value: false
         speed_monitor:
-          Value: true
+          Value: false
       Marker Scale: 1
       Name: TF
       Show Arrows: true
       Show Axes: true
-      Show Names: false
+      Show Names: true
       Tree:
-        map:
-          odom:
-            base_footprint:
-              chassis:
-                armor_support_frame_0:
-                  armor_0:
-                    {}
-                armor_support_frame_1:
-                  armor_1:
-                    {}
-                armor_support_frame_2:
-                  armor_2:
-                    {}
-                armor_support_frame_3:
-                  armor_3:
-                    {}
-                front_left_wheel:
-                  {}
-                front_mid360:
-                  {}
-                front_right_wheel:
-                  {}
-                gimbal_yaw_odom:
-                  gimbal_pitch_odom:
-                    gimbal_yaw:
-                      gimbal_pitch:
-                        front_industrial_camera:
-                          front_industrial_camera_optical_frame:
-                            {}
-                        speed_monitor:
-                          {}
-                      gimbal_yaw_fake:
+        base_footprint:
+          chassis:
+            armor_support_frame_0:
+              armor_0:
+                {}
+            armor_support_frame_1:
+              armor_1:
+                {}
+            armor_support_frame_2:
+              armor_2:
+                {}
+            armor_support_frame_3:
+              armor_3:
+                {}
+            front_left_wheel:
+              {}
+            front_mid360:
+              {}
+            front_right_wheel:
+              {}
+            gimbal_yaw_odom:
+              gimbal_pitch_odom:
+                gimbal_yaw:
+                  gimbal_pitch:
+                    front_industrial_camera:
+                      front_industrial_camera_optical_frame:
                         {}
-                light_indicator:
-                  {}
-                rear_left_wheel:
-                  {}
-                rear_right_wheel:
-                  {}
+                    speed_monitor:
+                      {}
+            light_indicator:
+              {}
+            rear_left_wheel:
+              {}
+            rear_right_wheel:
+              {}
       Update Interval: 0
       Value: true
     - Class: rviz_default_plugins/Axes
@@ -445,7 +437,7 @@ Visualization Manager:
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
-    Fixed Frame: map
+    Fixed Frame: chassis
     Frame Rate: 30
   Name: root
   Tools:
@@ -472,25 +464,25 @@ Visualization Manager:
   Views:
     Current:
       Class: rviz_default_plugins/Orbit
-      Distance: 15.233556747436523
+      Distance: 8.316646575927734
       Enable Stereo Rendering:
         Stereo Eye Separation: 0.05999999865889549
         Stereo Focal Distance: 1
         Swap Stereo Eyes: false
         Value: false
       Focal Point:
-        X: 3.6538729667663574
-        Y: 0.729164719581604
-        Z: -5.566864490509033
+        X: 1.865333914756775
+        Y: -0.2641429901123047
+        Z: -5.873083591461182
       Focal Shape Fixed Size: true
       Focal Shape Size: 0.05000000074505806
       Invert Z Axis: false
       Name: Current View
       Near Clip Distance: 0.009999999776482582
-      Pitch: 1.3597965240478516
+      Pitch: 1.2997965812683105
       Target Frame: <Fixed Frame>
       Value: Orbit (rviz_default_plugins)
-      Yaw: 3.0249996185302734
+      Yaw: 3.1150033473968506
     Saved: ~
 Window Geometry:
   Displays:
