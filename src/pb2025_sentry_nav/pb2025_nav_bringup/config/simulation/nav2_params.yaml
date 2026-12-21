@@ -44,7 +44,7 @@ point_lio:
       imu_en: True
       extrinsic_est_en: False                           # for aggressive motion, set this variable False
       imu_time_inte: 0.005                              # = 1 / frequency of IMU
-      lidar_time_inte: 0.1
+      lidar_time_inte: 0.05                             # 仿真 MID360 为 20 Hz
       satu_acc: 30.0                                    # the saturation value of IMU's acceleration. not related to the units
       satu_gyro: 35.0                                   # the saturation value of IMU's angular velocity. not related to the units
       acc_norm: 9.81                                    # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
@@ -60,9 +60,9 @@ point_lio:
       plane_thr: 0.1                                    # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
       match_s: 81.0
       ivox_grid_resolution: 0.5
-      # linear_acceleration:[5.994727778125532e-07,6.929646447264992,6.929646463991888]根据公式推出
-      gravity: [0.0, 6.9367, -6.9367]        # gravity to be aligned # rpy = [0, pi/6, 0]
-      gravity_init: [0.0, 6.9367, -6.9367]   # preknown gravity in the first IMU body frame, use when imu_en is False or start from a non-stationary state
+      # 2027 front_mid360 安装 RPY = (0, 45°, -45°)，重力在 IMU 坐标系下的分量。
+      gravity: [6.9367, 0.0, -6.9367]
+      gravity_init: [6.9367, 0.0, -6.9367]
       extrinsic_T: [ 0.0, 0.0, 0.0 ]
       extrinsic_R: [ 1.0, 0.0, 0.0,
                      0.0, 1.0, 0.0,
