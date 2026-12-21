@@ -1,264 +1,205 @@
-# ROS2-Mapping-Toolkit
+# 单雷达离线建图
 
-用于 ROS 2 建图数据的离线处理工具，串联 rosbag 录制、逐帧 PCD 导出、动态点云清理和二维栅格地图生成。
+从已配准的单雷达点云和里程计生成一套供 small_gicp 和 Nav2 共用的地图。日常只用 [map.sh](map.sh) 和 [config/mapping.yaml](config/mapping.yaml)。原先的分步 Shell 脚本已合并。
 
-本工具位于 `ysu_nav_2026/src/mapping_tools/`，随导航仓库统一管理；`cleanup`、`pcd2pgm` 保留各自的源码、配置和许可证，通过外层脚本组织使用。
+## 快速开始
 
-```text
-已配准点云 + 里程计 + 静态 TF
-              ↓ 录制
-           ROS 2 bag
-              ↓ bag_to_pcd
-     逐帧 PCD + 传感器位姿
-              ↓ cleanup
-          清理后的 map.pcd
-              ↓ pcd2pgm
-        /map 占据栅格地图
-              ↓ map_saver_cli
-          map.pgm + map.yaml
-```
-
-[工具组成](#工具组成) · [环境与编译](#环境与编译) · [输入数据要求](#输入数据要求) · [使用流程](#使用流程) · [脚本与参数](#脚本与参数) · [输出文件](#输出文件) · [常见问题](#常见问题)
-
-## 工具组成
-
-| 工具 | 作用 | 输入 → 输出 |
-| --- | --- | --- |
-| [record_bag.launch.py](launch/record_bag.launch.py) | 录制地图导出所需的话题 | 已有 ROS 话题 → SQLite3 rosbag |
-| [bag_to_pcd](tools/bag_to_pcd) | 按时间戳匹配配准扫描与位姿，并保存传感器 VIEWPOINT | rosbag → 逐帧 PCD、原始融合点云和轨迹 |
-| [cleanup](src/cleanup/README.md) | 利用多帧自由空间与可见性证据清除动态物体残影 | 带位姿的逐帧点云 → 清理后的地图包和 map.pcd |
-| [pcd2pgm](src/pcd2pgm/README.md) | 对 PCD 做高度与邻域滤波，生成占据栅格供预览和保存 | PCD → PointCloud2 和 OccupancyGrid |
-
-```text
-mapping_tools/
-├── config/record_bag_qos.yaml   # 录制 /tf_static 的 QoS
-├── launch/record_bag.launch.py  # 录包入口
-├── scripts/                    # 编译、录制、转换、清理、预览及保存脚本
-├── src/
-│   ├── cleanup/                # 独立点云清理包
-│   └── pcd2pgm/                # PCD 转占据栅格包
-├── tools/bag_to_pcd            # rosbag 导出工具
-├── data/                       # 运行时生成，已被 Git 忽略
-└── README.md
-```
-
-## 环境与编译
-
-运行环境为 **Ubuntu 22.04 / ROS 2 Humble / Bash**。`cleanup` 依赖 Eigen3、PCL 和 TBB；PCD 导出依赖 Python 的 `numpy`、`scipy`、`rosbags`；预览和保存分别使用 `rviz2` 与 `nav2_map_server`。
-
-在已安装 ROS 2 Humble、初始化 rosdep 的机器上，从导航工作区安装依赖：
+在 ROS 2 Humble 容器中，从导航工作区进入工具目录。第一次使用或更新 C++ 代码后先编译。
 
 ```bash
-cd ~/ysu_nav_2026
-source /opt/ros/humble/setup.bash
-rosdep install --from-paths src/mapping_tools/src --ignore-src --rosdistro humble -y
-sudo apt install -y python3-numpy python3-scipy \
-  ros-humble-rviz2 ros-humble-nav2-map-server
-python3 -m pip install --user rosbags
+cd src/mapping_tools
+./map.sh compile
 ```
 
-编译两个工具包：
+先按车辆原有方式启动实车建图链路，使用 `slam:=True lidar_mode:=single`，确认已加载正确车型和雷达安装外参。录制终端需与导航节点使用相同的 ROS 域和网络配置。单独启动雷达驱动无法提供配准点云和位姿。
 
 ```bash
-./src/mapping_tools/scripts/build.sh
+./map.sh record
+# 走完场地后按 Ctrl+C，等录包写盘和检查完成
+./map.sh build
 ```
 
-构建使用 `Release`、`--symlink-install`，默认关闭测试。编译产物统一位于导航工作区根目录的 `build/`、`install/`、`log/`。已经完成整个导航工作区编译时，无需重复编译这两个包。
+**成图目录为 `data/latest_build/output/`。** 其中 `map.pcd` 用于重定位，`map.yaml` 和 `map.pgm` 用于 Nav2。迁移时一起复制这三个文件。地图保存使用独立的 ROS 话题，避免误存正在运行的导航系统发布的 `/map`。无需另开终端保存地图。
 
-后续示例在工具目录执行：
-
-```bash
-cd ~/ysu_nav_2026/src/mapping_tools
-```
-
-脚本根据自身位置定位配置与工作区，运行 ROS 节点时自动加载导航工作区的 `install/setup.bash`。也可以从其他目录使用脚本的完整路径调用。
-
-## 输入数据要求
-
-录制前需要先运行雷达和产生配准点云、里程计的导航/建图程序。当前导出器使用下面的固定接口：
-
-| 数据 | 话题与要求 |
+| 命令 | 用途 |
 | --- | --- |
-| 配准点云 | `/registered_scan`，类型 `sensor_msgs/msg/PointCloud2`，`header.frame_id` 为 `odom` |
-| 里程计 | `/odometry`，类型 `nav_msgs/msg/Odometry`，父坐标系 `odom`，子坐标系 `gimbal_yaw` |
-| 静态外参 | `/tf_static` 中直接包含 `gimbal_yaw → front_mid360` |
-| 时间同步 | 同一帧点云与里程计的 `header.stamp` 必须完全一致 |
+| `./map.sh record [名称]` | 录制 SQLite3 bag，默认按时间命名，拒绝覆盖已有目录 |
+| `./map.sh check [名称或 bag 目录]` | 检查话题、帧名、外参、时间匹配和有效点数，不写 PCD |
+| `./map.sh build [名称或 bag 目录]` | 导出、清理、变换和保存。省略名称时使用最近一次通过检查的录包 |
+| `./map.sh view [名称]` | 用建图时的地图坐标系点云和配置重放栅格与滤波点云，打开 RViz |
+| `./map.sh compile` | 仅编译工具内的 cleanup 和 pcd2pgm |
 
-完整导航链路中的 `sensor_scan_generation` 按配准点云时间戳发布 `/odometry`，默认 `robot_base_frame` 为 `gimbal_yaw`。实际录制前仍需核对消息和机器人 TF；使用非空命名空间时，话题名称也需同步适配。
-
-**单独启动雷达驱动只能提供原始数据，不能直接满足此导出流程。** 独立 Point-LIO、FAST-LIO 或其他机器人的话题和坐标系可能不同，需要适配转换代码；仅重命名话题无法修正位姿与点云之间的变换关系。
-
-已有带真实 `VIEWPOINT` 的逐帧 PCD，可以直接进入清理步骤。只有一张融合后的 PCD 时，可直接生成栅格地图；动态清理需要多帧点云与对应传感器位姿。
-
-## 使用流程
-
-### 1. 录制 rosbag
-
-先启动导航/建图程序，再另开终端进入工具目录录制：
+`record` 保存录制时的参数快照。默认 `check`、`build` 都使用该快照，外部 bag 无快照时使用工具默认配置。想用新参数重建同一份数据，显式指定 `--config`。
 
 ```bash
-cd ~/ysu_nav_2026/src/mapping_tools
-./scripts/record_bag.sh data/bags/site_run
+./map.sh record test01
+./map.sh check test01
+./map.sh build test01 --config config/mapping.yaml
+./map.sh view test01
 ```
 
-不传路径时，默认保存为 `data/bags/mapping_年月日_时分秒/`。输出 bag 目录必须尚不存在。按 **Ctrl+C** 停止后，等待录制进程完成写盘。
+已有 bag 可以用 `./map.sh build /absolute/path/to/bag --config config/mapping.yaml`。目录须包含 `metadata.yaml`，数据通过符号链接引用，不复制原包。已有一张融合 PCD 时没有逐帧观测信息，不能还原清理所需的射线，单独生成栅格可参考 [pcd2pgm](src/pcd2pgm/README.md)。
 
-该入口仅录制 `/registered_scan`、`/odometry`、`/tf_static`，不启动驱动和建图节点。静态 TF 使用 transient-local QoS，可接收仍由发布者保留的历史变换。
+## 2027 单雷达仿真
 
-录好后检查实际数据：
+三个终端都从导航工作区执行 `source install/setup.bash`，使用同一个 ROS 域。先备份需要保留的 `src/pb2025_sentry_nav/point_lio/PCD/scans.pcd`。[原建图启动文件](../pb2025_sentry_nav/pb2025_nav_bringup/launch/slam_launch.py) 会强制开启 Point-LIO 存盘，退出时可能覆盖这个文件。离线工具的输出独立保存在 `data/`。
+
+```bash
+# 终端 1，等机器人加载完成后再点 Gazebo 播放
+ros2 launch rmu_gazebo_simulator bringup_sim.launch.py
+
+# 终端 2
+ros2 launch pb2025_nav_bringup rm_navigation_simulation_launch.py use_sim_time:=True use_joy:=False slam:=True
+
+# 终端 3，等点云和里程计开始发布后录制
+cd src/mapping_tools
+./map.sh record --config config/simulation.yaml
+# 控车走完后按 Ctrl+C，检查通过后执行
+./map.sh build
+```
+
+[仿真配置](config/simulation.yaml) 使用 `/red_standard_robot1` 下的三个话题，仿真 IMU 与雷达共用 `front_mid360`，内部平移为零。安装位姿由静态 TF 提供。[仿真 Point-LIO 参数](../pb2025_sentry_nav/pb2025_nav_bringup/config/simulation/nav2_params.yaml) 按 20 Hz 雷达帧末发布里程计，避免同一时间戳出现多个不同位姿。
+
+停止终端 2 的建图进程，保留 Gazebo。在终端 3 的工具目录运行原版导航，加载刚构建的地图。
+
+```bash
+ros2 launch pb2025_nav_bringup rm_navigation_simulation_launch.py \
+  use_sim_time:=True use_joy:=False slam:=False \
+  map:="$PWD/data/latest_build/output/map.yaml" \
+  prior_pcd_file:="$PWD/data/latest_build/output/map.pcd"
+```
+
+## 把新地图接入实车导航
+
+停止本次建图链路后，按实车启动环境加载工作区。在 `src/mapping_tools` 目录执行：
 
 ```bash
 source /opt/ros/humble/setup.bash
-ros2 bag info data/bags/site_run
+source ../../install/setup.bash
+maps="$(realpath data/latest_build/output)"
+ros2 launch pb2025_nav_bringup rm_navigation_reality_launch.py \
+  slam:=False lidar_mode:=single \
+  map:="$maps/map.yaml" prior_pcd_file:="$maps/map.pcd"
 ```
 
-此录包入口用于离线地图导出。若要保存原始雷达、IMU、动态 TF 和算法中间数据以重跑 LIO，可使用导航仓库的 [nav_bag_tools 录制入口](../nav_bag_tools/launch/record_slam.launch.py)，并按实际设备、命名空间补齐其 [话题清单](../nav_bag_tools/config/slam_topics.yaml)。
+沿用原来的导航参数和文件路径即可。若已通过 `world` 选择成套地图，按原目录和命名方式部署，检查 YAML 中的 `image` 与实际 PGM 文件名一致。不要混用不同构建的地图。
 
-### 2. 导出逐帧 PCD
+### 为什么有两份点云
 
-```bash
-./scripts/bag_to_pcd.sh data/bags/site_run
-```
+[原版重定位节点](../pb2025_sentry_nav/small_gicp_relocalization/src/small_gicp_relocalization.cpp) 加载先验 PCD 时，会把雷达安装变换 `A = base_footprint ← front_mid360` 应用到每一个点。工具在导出时自动适配这一步。
 
-默认输出到 `data/new_run/`。点云保留在 `odom` 坐标系，PCD 的 `VIEWPOINT` 保存传感器到该坐标系的位姿；同时保存原始融合地图、轨迹和转换统计。导出时会剔除无效 XYZ，并按传感器原点保留距离大于 `0.2 m`、小于 `50 m` 的点。
+| 文件 | 坐标与用途 |
+| --- | --- |
+| `output/map.pcd` | 给原版 small_gicp 的先验。导出时计算 `A⁻¹ × 地图点`，原版加载后恢复为地图点 |
+| `output/map.yaml`、`output/map.pgm` | Nav2 使用的地图坐标系栅格 |
+| `intermediate/map_frame.pcd` | 已调平并完成地图变换的点云，供栅格生成、RViz 和离线检查使用 |
 
-脚本直接接收输入、输出路径，无需修改原 Python 工具中的 `BAG_PATH`。导出目录必须尚不存在。
+**只把 `output/map.pcd` 交给原版重定位节点。** 单独查看这份 PCD 时可见安装倾角，直接检查与栅格对齐情况请使用 `./map.sh view`。部署时机器人发布的安装 TF 需与导出依据的 TF 一致。如果曾用上一版工具导出过直接位于 map 系的先验，请用原 bag 重新构建，再给原版导航使用。
 
-### 3. 清理动态点云
+**初始位姿**需使用新地图坐标。small_gicp 的 `init_pose` 是 `map ← odom` 的配准初值。若导航与建图的里程计起点及方向相同，可以使用本次 `map_transform` 作为初值。若起点不同，按实际起始位置配置或在 RViz 使用 2D Pose Estimate。工具不会改写车辆初始位姿。
 
-```bash
-./scripts/cleanup.sh
-```
+## 输入、同步和外参
 
-默认读取 `data/new_run/`，写入 `data/new_run_clean/`。脚本使用 `--pcd-frame world`，根据每帧 `VIEWPOINT` 恢复传感器局部点云后处理，最终生成融合地图 `map.pcd`。
+### 录制哪些数据
 
-输出目录必须不存在或为空，且位于输入目录之外。算法根据多帧观测判断动态残影，保留证据不足的点。输入格式、算法参数和库接口见 [cleanup 说明](src/cleanup/README.md)。
-
-### 4. 发布占据栅格
-
-```bash
-./scripts/pcd2pgm.sh
-```
-
-默认加载 `data/new_run_clean/map.pcd`，持续发布 `/map`。**保持这个终端运行**，供后续预览和保存。
-
-已有其他 PCD 地图时，可直接指定文件：
-
-```bash
-./scripts/pcd2pgm.sh /absolute/path/map.pcd
-```
-
-### 5. 预览与保存
-
-在另一个终端进入工具目录，打开 RViz：
-
-```bash
-cd ~/ysu_nav_2026/src/mapping_tools
-./scripts/rviz.sh
-```
-
-再另开终端保存地图：
-
-```bash
-cd ~/ysu_nav_2026/src/mapping_tools
-./scripts/save_map.sh
-```
-
-默认生成 `data/maps/map.pgm` 和 `data/maps/map.yaml`。保存脚本读取 `/map`，拒绝覆盖同名 PGM 或 YAML；已有输出时，应指定新的保存前缀。
-
-## 脚本与参数
-
-### 命令速查
-
-下表路径均以工具目录为例。所有面向用户的脚本支持 `--help`。
-
-| 脚本 | 用法 | 默认行为 |
+| 配置项 | 默认值 | 要求 |
 | --- | --- | --- |
-| `build.sh` | `./scripts/build.sh [额外 CMake 参数]` | 在导航工作区编译 cleanup、pcd2pgm |
-| `record_bag.sh` | `./scripts/record_bag.sh [bag 目录]` | 在 data/bags/ 下按时间命名 |
-| `bag_to_pcd.sh` | `./scripts/bag_to_pcd.sh <bag 目录> [输出目录]` | 导出到 data/new_run/ |
-| `cleanup.sh` | `./scripts/cleanup.sh [输入目录] [输出目录] [清理参数]` | 输入 data/new_run/，输出为输入目录名加 _clean |
-| `pcd2pgm.sh` | `./scripts/pcd2pgm.sh [PCD 文件] [额外 ROS 参数]` | 加载 data/new_run_clean/map.pcd |
-| `rviz.sh` | `./scripts/rviz.sh [RViz 参数]` | 使用包内 RViz 配置 |
-| `save_map.sh` | `./scripts/save_map.sh [地图前缀] [map_saver 参数]` | 保存到 data/maps/map |
+| `topics.cloud` | `/registered_scan` | PointCloud2，float32 XYZ，已配准在 `frames.world` |
+| `topics.odometry` | `/lidar_odometry` | Odometry，父帧为 `frames.world`，子帧为 `frames.base` |
+| `topics.tf_static` | `/tf_static` | TFMessage，采用 transient-local QoS。导出先验需要完整的固定安装路径 |
 
-指定一组独立的输入、输出路径，路径含空格时加引号：
+使用命名空间时在 YAML 内填写实际绝对话题名。工具不录制动态 TF，也不从多雷达融合点云推断各雷达原点。要重跑 LIO 需另录原始雷达、IMU 等数据，可参考 [nav_bag_tools](../nav_bag_tools/launch/record_slam.launch.py)。
 
-```bash
-./scripts/bag_to_pcd.sh /absolute/path/bag data/run_01
-./scripts/cleanup.sh data/run_01 data/run_01_clean --threads 8
-./scripts/pcd2pgm.sh data/run_01_clean/map.pcd
+默认里程计提供 `odom → front_mid360`。实车的 `/odometry` 输出 `odom → gimbal_yaw`，2027 车型雷达固定在底盘上，不能把活动云台当成固定外参。
+
+`frames.mount_base` 对应 [small_gicp 的 base_frame](../pb2025_sentry_nav/pb2025_nav_bringup/config/reality/nav2_params.yaml)，默认 `base_footprint`。`frames.sensor` 对应其 `lidar_frame`，默认 `front_mid360`。工具按照 bag 中的 `base_footprint → chassis → front_mid360` 静态链计算安装外参。即使里程计子帧已经是雷达，导出兼容先验也需要这条链。查不到时会报错，检查录包时机器人模型、TF 发布节点和命名空间。单独的 IMU 内部外参不能代替整车安装变换。
+
+### 如何决定雷达原点
+
+1. **同名 base、sensor**。默认二者都是 `front_mid360`。按当前 [Point-LIO 的配置](../pb2025_sentry_nav/pb2025_nav_bringup/config/reality/nav2_params.yaml) 处理 IMU 状态，右乘内部外参得到雷达原点。`extrinsic_T` 是雷达原点在 IMU 系下的位置，单位为米。`extrinsic_R` 是将雷达向量转到 IMU 系的旋转，按行展开。若上游已经补偿，必须改用零平移和单位旋转。更换标定后同步更新这份配置。
+2. **不同的 base、sensor**。里程计表示底盘或其他刚性连接的机体位姿时，从静态 TF 树查找 `base ← sensor`，支持多级和反向查找。此模式下要求内部外参为单位变换，防止两份补偿叠加。缺失路径、多个父节点、冲突外参会报错。
+
+例如里程计的子帧是 `chassis` 且静态 TF 给出真实雷达原点时，同时更换对应的里程计话题，并在配置中设置：
+
+```yaml
+frames:
+  world: odom
+  base: chassis
+  mount_base: base_footprint
+  sensor: front_mid360
+extrinsic_T: [0.0, 0.0, 0.0]
+extrinsic_R: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
 ```
 
-保持栅格发布进程运行，在另一个终端保存：
+上述外参只用于逐帧 PCD 的 `VIEWPOINT` 和传感器距离过滤。已配准 XYZ 保持在原世界坐标。导出保留有限且距雷达原点大于 0.2 m、小于 50 m 的点。
 
-```bash
-cd ~/ysu_nav_2026/src/mapping_tools
-./scripts/save_map.sh data/maps/site_01
+### 时间匹配
+
+使用消息 `header.stamp` 的整数纳秒时间，优先精确匹配。否则在前后两侧里程计之间执行平移线性插值和旋转 SLERP。默认 `max_sync_gap_ms: 20.0` 限制的是两侧样本之间的总间隔，设为 0 只接受完全相同的时间戳。超出时段、间隔过大时跳过该帧，不外推。
+
+检查会报告有效比例。只要有有效帧即可继续，低匹配率仍需检查时钟和里程计发布频率。报告中 `exact` 和 `interpolated` 统计已匹配帧，`empty` 是其中过滤后无有效点的帧。实际写出的帧数为 `frames`。
+
+## 地图方向和滤波参数
+
+`map_transform` 定义最终 `map ← world`，格式为 `[x, y, z, roll, pitch, yaw]`，单位为米和弧度。先按 `Rz(yaw) Ry(pitch) Rx(roll)` 旋转，再平移。默认保持原方向。例如绕 Z 轴逆时针旋转 90° 后平移：
+
+```yaml
+map_transform: [1.5, 2.0, 0.0, 0.0, 0.0, 1.5707963267948966]
 ```
 
-### 地图处理参数
+地图变换统一应用到地图坐标系点云和导出轨迹。栅格从这份点云直接生成，兼容先验在此基础上再逆向应用安装变换。pcd2pgm 的额外变换固定为单位变换。安装倾角已由上游处理，不能把雷达倾角再填入这里。栅格 YAML 的 `origin` 对应过滤后栅格的左下角，可能与地图平移量不同。
 
-| 参数 | 当前默认值 | 说明 |
+| 参数 | 默认值 | 作用 |
 | --- | --- | --- |
-| cleanup `--map-voxel` | `0.15 m` | 最终融合地图的降采样间距，`0` 保留全部点 |
-| cleanup `--voxel-resolution` | `0.2 m` | 自由空间证据体素的边长 |
-| cleanup `--free-observations` | `3` | 自由空间确认帧数 |
-| cleanup `--threads` | `4` | 清理线程数 |
-| pcd2pgm `map_resolution` | `0.05 m` | 栅格分辨率 |
-| pcd2pgm `thre_z_min` / `thre_z_max` | `0.1 / 2.0 m` | 高度滤波范围 |
-| pcd2pgm `thre_radius` | 脚本覆盖为 `0.5 m` | 邻域滤波半径，适配默认地图降采样间距 |
-| pcd2pgm `thres_point_count` | `10` | 邻域滤波的最少邻点数 |
+| `cleanup.enabled` | true | 关闭时直接合并有效扫描，跳过动态清理和体素降采样 |
+| `cleanup.map_voxel` | 0.10 m | 清理后地图降采样间距，0 保留所有点 |
+| `cleanup.voxel_resolution` | 0.20 m | 自由空间证据体素边长 |
+| `cleanup.free_observations` | 3 | 确认自由空间所需的观测次数 |
+| `grid.resolution` | 0.05 m | 单个栅格边长 |
+| `grid.z_min / z_max` | 0.10 / 2.00 m | 最终 map 系下的障碍物高度区间 |
+| `grid.radius / min_neighbors` | 0.50 m / 10 | 半径滤波的搜索范围及最少邻点数 |
 
-pcd2pgm 的其他参数沿用 [pcd2pgm.yaml](src/pcd2pgm/config/pcd2pgm.yaml)。原 YAML 中的 PCD 文件路径由脚本传入的路径覆盖，`thre_radius` 也由脚本覆盖；可通过追加 ROS 参数调整：
+若栅格为空，先核对高度方向，再检查降采样间距与邻域滤波。当前栅格生成算法将没有障碍点的格子标为自由空间，未区分未观测区域。部署前检查场地边界和墙体是否连续。
 
-```bash
-./scripts/cleanup.sh data/run_01 data/run_02_clean --threads 8 --map-voxel 0.1
-./scripts/pcd2pgm.sh data/run_02_clean/map.pcd \
-  -p map_resolution:=0.1 -p thre_radius:=0.4 \
-  -p thre_z_min:=0.15 -p thre_z_max:=1.8
-```
-
-高度范围和坐标变换应根据地图坐标系及雷达安装方式设置。地图过稀时，需要同时核对降采样间距、邻域半径与最少邻点数。
-
-## 输出文件
-
-下面展示默认流程的主要产物；`data/` 在运行时生成，不纳入 Git 跟踪：
+## 目录和复现
 
 ```text
 data/
-├── bags/site_run/             # metadata.yaml 与 SQLite3 数据库
-├── new_run/
-│   ├── pcd/000000.pcd         # 带 VIEWPOINT 的逐帧世界点云
-│   ├── input_map.pcd          # 清理前的融合地图
-│   ├── input_points.npy       # 导出的点坐标
-│   ├── trajectory.npy         # 传感器轨迹
-│   └── conversion.json        # 帧匹配、点数与输入信息
-├── new_run_clean/
-│   ├── clouds/               # 清理后的局部点云
-│   ├── keyframes.txt         # 对应位姿与时间戳
-│   ├── map.pcd               # 清理后的融合地图
-│   └── cleanup.txt           # 参数、耗时与点数统计
-└── maps/
-    ├── map.pgm               # 占据栅格图像
-    └── map.yaml              # 图像路径、分辨率、原点等元数据
+├── test01/
+│   ├── bag/                          原始数据
+│   ├── mapping.yaml                  录包配置快照
+│   ├── check.json                    录制结束时的检查结果
+│   ├── builds/<构建时间>/
+│   │   ├── mapping.yaml              此次构建的配置
+│   │   ├── report.json               外参矩阵、同步统计、点数和栅格信息
+│   │   ├── intermediate/
+│   │   │   ├── pcd/                  world 系逐帧点云，带 VIEWPOINT
+│   │   │   ├── map_frame.pcd         生成栅格和预览所用的地图坐标系点云
+│   │   │   ├── trajectory.csv        原始时间戳、匹配方式和 map 系雷达位姿
+│   │   │   └── cleaned/              可选的 cleanup 结果
+│   │   └── output/                   map.pcd、map.pgm、map.yaml
+│   └── current -> builds/<构建时间>
+├── latest -> test01                  最近通过检查的录包
+└── latest_build -> test01/builds/<构建时间>
 ```
 
-PGM/YAML 用于二维栅格导航，PCD 用于点云预览或后续定位。将地图接入导航时，还需确认地图原点、坐标变换和对应的导航配置。
+重复构建保留历史版本。只有构建成功才会更新结果链接。导出逐帧处理，最终 PCD 分块写入。长时间录包仍需要为中间文件和 cleanup 的多帧处理预留磁盘及内存。
 
-## 常见问题
+## 环境与测试
 
-| 现象 | 检查方法 |
-| --- | --- |
-| 提示先编译或找不到 cleanup / pcd2pgm | 运行 build.sh，确认导航根目录生成 install/setup.bash |
-| 录包中缺少点云或里程计 | 检查完整导航链路是否运行，核对实际话题名称和命名空间 |
-| 导出提示里程计坐标系错误或缺少静态 TF | 按输入要求检查父子坐标系；导出器读取指定的直接静态变换 |
-| 导出没有匹配帧 | 检查点云与里程计 header.stamp 是否完全一致 |
-| 输入只有一张融合 PCD | 直接进行栅格转换；动态清理需要逐帧点云与传感器位姿 |
-| 栅格为空或点太少 | 检查高度范围、坐标变换、降采样间距和邻域滤波参数 |
-| 保存地图超时 | 保持 pcd2pgm.sh 运行，确认 /map 持续发布且 ROS 域一致 |
-| 输出目录已存在 | 导出换用新目录；清理使用新目录或空目录；保存地图使用新前缀 |
+依赖 Ubuntu 22.04、ROS 2 Humble 和导航工作区的 C++ 依赖。使用 ROS 2 原生 `rosbag2_py` 读包，无需额外安装 `rosbags`。缺少 Python 依赖时可以安装：
 
-## 来源与许可
+```bash
+sudo apt install python3-numpy python3-scipy python3-yaml \
+  ros-humble-rosbag2 ros-humble-rosbag2-storage-default-plugins ros-humble-rviz2
+```
 
-`cleanup` 从 `z-localization` 提取，保留 GPL-2.0-only 许可和原有来源声明，详见 [LICENSE](src/cleanup/LICENSE) 与 [NOTICE](src/cleanup/NOTICE)。`pcd2pgm` 沿用上游 Apache-2.0 许可，详见 [LICENSE](src/pcd2pgm/LICENSE)。工具包根目录另保留 [LICENSE](LICENSE)，各模块按自身许可证与来源声明管理。
+在工具目录编译后运行测试。测试使用临时 SQLite3 bag 和隔离的栅格话题，覆盖时间插值、静态 TF、外参、原版加载变换还原、清理开关、90° 地图旋转、栅格边界和失败后保留旧结果。
+
+```bash
+source /opt/ros/humble/setup.bash
+source ../../install/setup.bash
+python3 -B test/test_mapping.py -v
+```
+
+[cleanup](src/cleanup/README.md) 来自 z-localization，保留 [GPL-2.0-only](src/cleanup/LICENSE) 和 [NOTICE](src/cleanup/NOTICE)。[pcd2pgm](src/pcd2pgm/README.md) 保留 [Apache-2.0](src/pcd2pgm/LICENSE)。外层工具见 [LICENSE](LICENSE)。

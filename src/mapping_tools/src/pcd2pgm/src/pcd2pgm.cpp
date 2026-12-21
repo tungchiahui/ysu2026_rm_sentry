@@ -153,8 +153,8 @@ void Pcd2PgmNode::setMapTopicMsg(
   msg.info.origin.orientation.z = 0.0;
   msg.info.origin.orientation.w = 1.0;
 
-  msg.info.width = std::ceil((x_max - x_min) / map_resolution_);
-  msg.info.height = std::ceil((y_max - y_min) / map_resolution_);
+  msg.info.width = std::floor((x_max - x_min) / map_resolution_) + 1;
+  msg.info.height = std::floor((y_max - y_min) / map_resolution_) + 1;
   msg.data.assign(msg.info.width * msg.info.height, 0);
 
   for (const auto & point : cloud->points) {

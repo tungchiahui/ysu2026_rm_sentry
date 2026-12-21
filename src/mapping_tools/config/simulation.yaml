@@ -1,0 +1,34 @@
+# 2027 Gazebo 默认机器人。切换机器人时同步修改下面三个话题的命名空间。
+topics:
+  cloud: /red_standard_robot1/registered_scan
+  odometry: /red_standard_robot1/lidar_odometry
+  tf_static: /red_standard_robot1/tf_static
+
+frames:
+  world: odom            # 点云 frame_id 和里程计父坐标系
+  base: front_mid360     # 里程计 child_frame_id
+  mount_base: base_footprint  # 与原版重定位的 base_frame 一致，导出先验 PCD 使用
+  sensor: front_mid360   # 雷达坐标系。与 base 不同时从静态 TF 查找
+
+# 仿真 IMU 和雷达共用 front_mid360，整车安装位姿从 tf_static 读取。
+extrinsic_T: [0.0, 0.0, 0.0]
+extrinsic_R: [1.0, 0.0, 0.0,
+              0.0, 1.0, 0.0,
+              0.0, 0.0, 1.0]
+
+max_sync_gap_ms: 20.0   # 两侧里程计的最大间隔，0 只允许精确匹配
+# map <- world，x y z (m) roll pitch yaw (rad)，先旋转再平移
+map_transform: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+cleanup:
+  enabled: true
+  map_voxel: 0.10
+  voxel_resolution: 0.20
+  free_observations: 3
+
+grid:
+  resolution: 0.05
+  z_min: 0.10
+  z_max: 2.00
+  radius: 0.50
+  min_neighbors: 10

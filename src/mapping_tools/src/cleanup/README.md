@@ -48,18 +48,18 @@ ros2 run cleanup clean_map_bundle \
 
 ## 清理 bag_to_pcd 输出
 
-工具库的 `tools/bag_to_pcd` 输出 `data/<run>/pcd/*.pcd`：点已在世界坐标系，PCD 的 `VIEWPOINT` 保存传感器到世界的位姿。使用：
+工具库的 `tools/bag_to_pcd.py` 输出 `data/<run>/current/intermediate/pcd/*.pcd`：点已在世界坐标系，PCD 的 `VIEWPOINT` 保存传感器到世界的位姿。使用：
 
 ```bash
 ros2 run cleanup clean_map_bundle \
-  --in /home/zmy/ROS2-Mapping-Toolkit/data/new_run \
-  --out /home/zmy/ROS2-Mapping-Toolkit/data/new_run_clean \
+  --in data/test01/current/intermediate/pcd \
+  --out data/test01/extra_clean \
   --pcd-frame world
 ```
 
 也可以将 `--in` 直接指向 `pcd/`。程序依据 `VIEWPOINT` 把世界点还原到传感器局部坐标系，再进行清理；此模式通常保持 `--lidar-origin 0 0 0`。
 
-对于本身就在传感器局部坐标系的逐帧 PCD，使用 `--pcd-frame sensor`。两种模式都要求每帧具有真实的 `VIEWPOINT tx ty tz qw qx qy qz`，按文件名字典序读取（建议六位补零编号）。PCD 模式用帧序号记录时间戳，不读取 `conversion.json`。只有一张融合 PCD 无法恢复多帧自由空间观测，不能用于此算法。
+对于本身就在传感器局部坐标系的逐帧 PCD，使用 `--pcd-frame sensor`。两种模式都要求每帧具有真实的 `VIEWPOINT tx ty tz qw qx qy qz`，按文件名字典序读取（建议六位补零编号）。PCD 模式用帧序号记录时间戳，原始时间见导出器的 `trajectory.csv`。只有一张融合 PCD 无法恢复多帧自由空间观测，不能用于此算法。
 
 输入 PCD 支持 float32 XYZ 和可选 float32 intensity；缺少 intensity 时补 0，其他字段不导出。空帧、无效位姿和非有限 XYZ 会报错。
 
