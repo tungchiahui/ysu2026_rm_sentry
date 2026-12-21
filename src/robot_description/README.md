@@ -8,7 +8,7 @@
 
 本项目使用 [xmacro](https://github.com/gezp/xmacro) 组合机器人结构和传感器模型，再使用 [sdformat_tools](https://github.com/gezp/sdformat_tools) 将生成的 SDF 转换为 URDF。
 
-描述包和入口采用通用名称；当前入口中的机械结构与安装参数仍对应当前机器人，可按车型更换。
+无年份后缀的实车和仿真入口默认加载 2027 车型。2026 车型保留在带 `_2026` 后缀的入口中。
 
 ```text
 robot_description/
@@ -17,7 +17,9 @@ robot_description/
 ├── resource/
 │   ├── xmacro/
 │   │   ├── reality_robot.sdf.xmacro
-│   │   └── simulation_robot.sdf.xmacro
+│   │   ├── reality_robot_2026.sdf.xmacro
+│   │   ├── simulation_robot.sdf.xmacro
+│   │   └── simulation_robot_2026.sdf.xmacro
 │   └── models/
 │       ├── mid360/
 │       ├── industrial_camera/
@@ -25,10 +27,12 @@ robot_description/
 └── rviz/visualize_robot.rviz
 ```
 
-- [reality_robot](./resource/xmacro/reality_robot.sdf.xmacro)：实车描述入口。Mid360 固连于 `gimbal_yaw_odom`，工业相机固连于 `gimbal_pitch`，使用当前实车的高度和安装参数。
-- [simulation_robot](./resource/xmacro/simulation_robot.sdf.xmacro)：仿真描述入口。RPLidar A2 和 Mid360 固连于 `chassis`，工业相机固连于 `gimbal_pitch`，保留现有仿真配置及控制插件。
+| 车型 | 实车入口 | 仿真入口 | MID360 安装位置 |
+| --- | --- | --- | --- |
+| 2027（默认） | [reality_robot](./resource/xmacro/reality_robot.sdf.xmacro) | [simulation_robot](./resource/xmacro/simulation_robot.sdf.xmacro) | 底盘 `chassis` |
+| 2026 | [reality_robot_2026](./resource/xmacro/reality_robot_2026.sdf.xmacro) | [simulation_robot_2026](./resource/xmacro/simulation_robot_2026.sdf.xmacro) | 云台 `gimbal_yaw` |
 
-两份入口都通过 `model://ysu2026_sentry_robot/ysu2026_sentry_robot.def.xmacro` 调用 `rmoss_gz_resources` 中的具体机械结构宏。该模型基于上游示例修改，包含当前车型的底盘、轮子、云台和装甲板，因此保留车型名称。入口中的 `<model name>` 与被调用的宏名可以不同。
+各入口分别引用 `rmoss_gz_resources` 中的 `ysu2027_sentry_robot` 或 `ysu2026_sentry_robot` 结构宏。切换车型时，确认 Point-LIO 的重力方向与所选雷达安装姿态一致。
 
 换车时可修改入口的模型 include、宏调用和传感器安装参数，也可通过 `robot_xmacro_file` 加载其他位置的描述文件，通过 `params_file` 加载对应的关节状态配置。
 
@@ -169,7 +173,7 @@ None.
 
 - `robot_name` (str, default: "simulation_robot")
 
-    机器人 XMacro 描述文件的**名字（无需后缀）**，可选 `reality_robot` 或 `simulation_robot`。描述文件应位于 `package://robot_description/resource/xmacro` 目录下。
+    机器人 XMacro 文件名，省略 `.sdf.xmacro`。2027 车型使用 `reality_robot` 或 `simulation_robot`，2026 车型使用 `reality_robot_2026` 或 `simulation_robot_2026`。描述文件应位于 `package://robot_description/resource/xmacro` 目录下。
 
 - `robot_xmacro_file` (str, default: "[simulation_robot.sdf.xmacro](./resource/xmacro/simulation_robot.sdf.xmacro)")
 
