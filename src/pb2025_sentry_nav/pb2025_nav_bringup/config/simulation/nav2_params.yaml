@@ -69,7 +69,7 @@ point_lio:
                      0.0, 0.0, 1.0 ]
 
     odometry:
-      publish_odometry_without_downsample: True
+      publish_odometry_without_downsample: False  # 里程计和配准点云共用帧末时间戳
 
     publish:
       path_en: False                                    # False: close the path output
