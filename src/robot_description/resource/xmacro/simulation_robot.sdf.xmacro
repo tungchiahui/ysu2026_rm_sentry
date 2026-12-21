@@ -5,12 +5,12 @@
     <xmacro_include uri="model://rplidar_a2/model.sdf.xmacro" />
     <xmacro_include uri="model://mid360/model.sdf.xmacro" />
     <xmacro_include uri="model://industrial_camera/model.sdf.xmacro" />
-    <xmacro_include uri="model://ysu2026_sentry_robot/ysu2026_sentry_robot.def.xmacro" />
+    <xmacro_include uri="model://ysu2027_sentry_robot/ysu2027_sentry_robot.def.xmacro" />
     <!--property defination-->
     <xmacro_define_value name="global_initial_color" value="none" />
     <xmacro_define_value name="global_armor_sticker_type" value="num3" />
     <!-- 底盘距离水平地面的高度 -->
-    <xmacro_define_value name="chassis_height" value="0.0625" />
+    <xmacro_define_value name="chassis_height" value="0.0765" />
     <!-- gimbal_yaw 相对于底盘的 z 轴安装偏移 -->
     <xmacro_define_value name="gimbal_yaw_height" value="0.21046" />
     <!-- gimbal_pitch 相对于 gimbal_yaw 的高度差 -->
@@ -20,11 +20,19 @@
     <model name="simulation_robot">
 
         <pose>0 0 0.15 0 0 0</pose>
-        <xmacro_block name="ysu2026_sentry_robot" sticker_type="${global_armor_sticker_type}" chassis_height="${chassis_height}" gimbal_yaw_height="${gimbal_yaw_height}" gimbal_pitch_height="${gimbal_pitch_height}"/>
+        <xmacro_block name="ysu2027_sentry_robot" sticker_type="${global_armor_sticker_type}" chassis_height="${chassis_height}" gimbal_yaw_height="${gimbal_yaw_height}" gimbal_pitch_height="${gimbal_pitch_height}"/>
         <!--rplidar a2-->
         <xmacro_block name="rplidar_a2" prefix="front_" parent="chassis" pose="0.155 0 0.1 0 0 0" update_rate="10" samples="400" visualize="true"/>
-        <!--livox-->
-        <xmacro_block name="livox" prefix="front_" parent="gimbal_yaw" pose="-0.00299 0.10469 0.09558 ${-pi/4} 0 0" update_rate="20" samples="1875"/>
+
+        <!-- 普通 MID360：左前方，向外倾斜 45° -->
+        <xmacro_block
+            name="livox"
+            prefix="front_"
+            parent="chassis"
+            pose="0.18789 -0.18789 0.13221 0 ${pi/4} ${-pi/4}"
+            update_rate="20"
+            samples="1875"
+        />
         <!--industrial camera-->
         <xmacro_block name="industrial_camera" prefix="front_" parent="gimbal_pitch" pose="0.1 0 0.045 0 0 0" update_rate="30" horizontal_fov="1" width="1920" height="1080"/>
 
