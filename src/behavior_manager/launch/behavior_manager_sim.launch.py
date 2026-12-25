@@ -21,6 +21,7 @@ def generate_launch_description():
             default_value=PathJoinSubstitution([
                 package_share,
                 "behavior_trees",
+                "test",
                 "spin_test.xml",
             ]),
             description="Behavior tree XML file to execute",
@@ -36,6 +37,8 @@ def generate_launch_description():
             launch_arguments={
                 "namespace": LaunchConfiguration("namespace"),
                 "use_sim_time": "true",
+                "gimbal_feedback_topic": "joint_states",
+                "gimbal_controller_state_topic": "robot_base/gimbal_state",
                 "bt_xml_file": LaunchConfiguration("bt_xml_file"),
             }.items(),
         ),

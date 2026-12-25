@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="NavigationWithSpinScan">
+    <BehaviorTree ID="NavigationWithSpinScan">
+        <Sequence>
+            <!-- 冷启动时给 DDS 留出建立 Action 应答通道的时间。 -->
+            <Sleep msec="1000"/>
+            <Parallel success_count="1" failure_count="1">
+                <NavigateToPose x="1.5" y="0.0"/>
+                <ChassisSpin spin_speed="1.0"/>
+                <GimbalScan yaw_speed="-1.0"/>
+                <!-- 测试时若导航迟迟没有结果，30 秒后中止并取消并行任务。 -->
+                <ForceFailure>
+                    <Sleep msec="30000"/>
+                </ForceFailure>
+            </Parallel>
+        </Sequence>
+    </BehaviorTree>
+</root>

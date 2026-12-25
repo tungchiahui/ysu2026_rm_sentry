@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="GimbalScanTest">
+    <BehaviorTree ID="GimbalScanTest">
+        <Sequence>
+            <!-- 冷启动时给 DDS 留出建立 Action 应答通道的时间。 -->
+            <Sleep msec="1000"/>
+            <Parallel success_count="1" failure_count="1">
+                <GimbalScan yaw_speed="1.0"/>
+                <Sleep msec="10000"/>
+            </Parallel>
+        </Sequence>
+    </BehaviorTree>
+</root>

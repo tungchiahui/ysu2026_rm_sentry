@@ -16,11 +16,15 @@
   <depend>behaviortree_cpp</depend>
   <depend>geometry_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>rmoss_interfaces</depend>
   <depend>example_interfaces</depend>
   <depend>action_msgs</depend>
   <depend>ament_index_cpp</depend>
 
 
+  <test_depend>ament_cmake_pytest</test_depend>
+  <test_depend>ament_index_python</test_depend>
+  <test_depend>rclpy</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
 

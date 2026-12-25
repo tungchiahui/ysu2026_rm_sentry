@@ -1,0 +1,16 @@
+# 扫描角速度 (rad/s)，正负号指定初始方向。pitch_speed 为 0 时保持起始俯仰角。
+float32 yaw_speed
+float32 pitch_speed
+float32 pitch_min -0.46
+float32 pitch_max 0.46
+---
+# 连续任务由客户端取消或由服务端中止，结合 Action 终态判断原因。
+bool success
+string message
+---
+# 控制器坐标系下的目标与实测角度 (rad)，运行时间使用 ROS 时钟 (s)。
+float32 target_yaw
+float32 target_pitch
+float32 current_yaw
+float32 current_pitch
+float32 elapsed_time

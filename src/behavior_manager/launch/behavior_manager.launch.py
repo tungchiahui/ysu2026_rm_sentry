@@ -17,8 +17,7 @@ def generate_launch_description():
         LaunchConfiguration("bt_xml_file"), value_type=str
     )
 
-    # 后续能力 Action 服务端统一添加到这里，启动后应等待 Goal。
-    # 当前云台扫描会自动执行，完成 Action 改造后再加入。
+    # 两个服务端都在收到各自的 Goal 后才发布控制指令。
     servers = [
         Node(
             package="behavior_manager",
@@ -27,6 +26,22 @@ def generate_launch_description():
             namespace=namespace,
             output="screen",
             parameters=[{"use_sim_time": use_sim_time}],
+        ),
+        Node(
+            package="behavior_manager",
+            executable="gimbal_scan_server",
+            name="gimbal_scan_server",
+            namespace=namespace,
+            output="screen",
+            parameters=[{
+                "use_sim_time": use_sim_time,
+                "gimbal_controller_state_topic": ParameterValue(
+                    LaunchConfiguration("gimbal_controller_state_topic"), value_type=str
+                ),
+            }],
+            remappings=[
+                ("serial/gimbal_joint_state", LaunchConfiguration("gimbal_feedback_topic")),
+            ],
         ),
     ]
 
@@ -58,9 +73,20 @@ def generate_launch_description():
             default_value=PathJoinSubstitution([
                 FindPackageShare("behavior_manager"),
                 "behavior_trees",
+                "test",
                 "spin_test.xml",
             ]),
             description="Behavior tree XML file to execute",
+        ),
+        DeclareLaunchArgument(
+            "gimbal_feedback_topic",
+            default_value="serial/gimbal_joint_state",
+            description="JointState topic with gimbal yaw and pitch",
+        ),
+        DeclareLaunchArgument(
+            "gimbal_controller_state_topic",
+            default_value="",
+            description="Gazebo IMU feedback topic, empty for joint angle control",
         ),
         *servers,
         bt_node,

@@ -13,6 +13,7 @@ find_package(nav2_msgs REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(rmoss_interfaces REQUIRED)
 find_package(example_interfaces REQUIRED)
 find_package(action_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
@@ -20,6 +21,7 @@ find_package(ament_index_cpp REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "action/ChassisSpin.action"
+  "action/GimbalScan.action"
 )
 
 add_executable(behavior_manager_node
@@ -64,6 +66,8 @@ ament_target_dependencies(
 ament_target_dependencies(
   gimbal_scan_server
   rclcpp
+  rclcpp_action
+  rmoss_interfaces
   sensor_msgs
 )
 
@@ -79,6 +83,8 @@ rosidl_get_typesupport_target(
   ${PROJECT_NAME}
   "rosidl_typesupport_cpp"
 )
+
+target_link_libraries(gimbal_scan_server "${cpp_typesupport_target}")
 
 target_link_libraries(
   chassis_spin_server
@@ -107,6 +113,9 @@ install(TARGETS chassis_spin_server
 )
 
 if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_gimbal_scan test/test_gimbal_scan.py TIMEOUT 40)
+
   find_package(ament_lint_auto REQUIRED)
   # the following line skips the linter which checks for copyrights
   # comment the line when a copyright and license is added to all source files

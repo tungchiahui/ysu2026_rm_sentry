@@ -1,15 +1,21 @@
-// 云台扫描节点：用定时器积分生成绝对位置角度，首次有效反馈用于初始化目标位置。
-// yaw 保留多圈角度；启用 pitch 扫描时在软限位内往返，角度单位为 rad，速度单位为 rad/s。
+// 所有回调在同一单线程执行器中串行处理，只有已接受的扫描任务可以发布目标。
+#include "behavior_manager/action/gimbal_scan.hpp"
+#include "rclcpp_action/rclcpp_action.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/joint_state.hpp"
+#include "rmoss_interfaces/msg/gimbal.hpp"
 #include "behavior_manager/struct_typedef.h"
 
 #include <algorithm>
+#include <atomic>
+#include <csignal>
 #include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <string>
 
 // pitch 软限位；yaw 支持多圈，不限制位置角度
 static constexpr fp32 PITCH_MIN = -0.46f;
@@ -19,14 +25,16 @@ static constexpr fp32 PITCH_MAX =  0.46f;
 static constexpr fp32 MAX_YAW_SPEED = 10.0f;
 static constexpr fp32 MAX_PITCH_SPEED = 1.0f;
 
-// 云台扫描速度 单位：rad/s
-// 当前 pitch 速度为零，保持其初始位置；配置为非零扫描速度时才会进行俯仰往返。
-static constexpr fp32 YAW_SCAN_SPEED = 1.0f;
-static constexpr fp32 PITCH_SCAN_SPEED = 0.0f;
-
 using namespace std::chrono_literals;
 
-// 按关节名读取角度，不要求 pitch、yaw 的排列顺序
+// 在 ROS 上下文失效前结束活动 Goal，避免析构时再尝试发送结果。
+static std::atomic_flag stop_requested{};
+
+static void request_stop(int)
+{
+    stop_requested.test_and_set();
+}
+
 // 按名称匹配两个目标关节，避免真实反馈与仿真反馈的关节排列不同而读错角度。
 static bool read_gimbal_position(
     const sensor_msgs::msg::JointState &msg,
@@ -73,238 +81,290 @@ static bool read_gimbal_position(
 }
 
 
-class Gimbal_Scan_Node: public rclcpp::Node
+class GimbalScanServer : public rclcpp::Node
 {
-  public:
-    Gimbal_Scan_Node():Node("gimbal_scan_server")
+    using Scan = behavior_manager::action::GimbalScan;
+    using Handle = rclcpp_action::ServerGoalHandle<Scan>;
+    using JointState = sensor_msgs::msg::JointState;
+    using Gimbal = rmoss_interfaces::msg::Gimbal;
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto FEEDBACK_TIMEOUT = 200ms;
+    static constexpr auto START_TIMEOUT = 2s;
+
+    struct Angles
     {
-        RCLCPP_INFO(this->get_logger(),"云台扫描节点已启动，等待云台反馈!");
+        double pitch{0.0};
+        double yaw{0.0};
+    };
 
-        joint_state_sub_ =
-            this->create_subscription<sensor_msgs::msg::JointState>(
-                "serial/gimbal_joint_state",
-                10,
-                std::bind(&Gimbal_Scan_Node::joint_state_sub_callback,this,std::placeholders::_1)
-            );
-
-        joint_state_pub_ = this->create_publisher<sensor_msgs::msg::JointState>("cmd_gimbal_joint",10);
-
-        // 在创建定时器之前初始化时间
-        last_update_ = this->now();
-
-        timer1_ = this->create_wall_timer(10ms,std::bind(&Gimbal_Scan_Node::timer1_callback,this));
+public:
+    GimbalScanServer() : Node("gimbal_scan_server")
+    {
+        using namespace std::placeholders;
+        state_sub_ = create_subscription<JointState>(
+            "serial/gimbal_joint_state", 1, std::bind(&GimbalScanServer::onJointState, this, _1));
+        // Gazebo 的位置控制器用云台 IMU 多圈角闭环。底盘转动后它与关节角不同。
+        // 保留 joint_states 作为仿真反馈心跳，避免控制器重复发布旧角度掩盖断流。
+        const auto topic = declare_parameter<std::string>("gimbal_controller_state_topic", "");
+        if (!topic.empty())
+        {
+            controller_sub_ = create_subscription<Gimbal>(
+                topic, 5, std::bind(&GimbalScanServer::onControllerState, this, _1));
+        }
+        command_pub_ = create_publisher<JointState>("cmd_gimbal_joint", 1);
+        server_ = rclcpp_action::create_server<Scan>(
+            this, "gimbal_scan",
+            std::bind(&GimbalScanServer::onGoal, this, _1, _2),
+            std::bind(&GimbalScanServer::onCancel, this, _1),
+            std::bind(&GimbalScanServer::onAccepted, this, _1));
+        timer_ = create_wall_timer(10ms, std::bind(&GimbalScanServer::update, this));
     }
 
-  private:
-
-    // 仅清零内部积分速度，保留已有目标角度；目标有效时，定时器仍会发布保持位置的命令。
-    void stop_input()
+    void stop()
     {
-        cmd_gimbal_joint_field.yaw_vel = 0.0f;
-        cmd_gimbal_joint_field.pitch_vel = 0.0f;
+        if (active_)
+        {
+            holdIfFresh();
+            finish("云台扫描服务退出");
+        }
     }
 
-    // 订阅编码器角度
-    void joint_state_sub_callback(const sensor_msgs::msg::JointState &msg)
+private:
+    bool jointsFresh() const
     {
-        fp64 pitch_position = 0.0;
-        fp64 yaw_position = 0.0;
+        return last_joint_ && Clock::now() - *last_joint_ <= FEEDBACK_TIMEOUT;
+    }
 
-        if (!read_gimbal_position(msg, pitch_position, yaw_position))
+    bool fresh() const
+    {
+        return jointsFresh() && (!controller_sub_ ||
+            (controller_ready_ && Clock::now() - *last_controller_ <= FEEDBACK_TIMEOUT));
+    }
+
+    void holdIfFresh()
+    {
+        // 位置指令不能用零角度停车。未开始扫描时不接管云台。
+        if (!waiting_ && fresh())
+        {
+            publishTarget(measured_, now());
+        }
+    }
+
+    void onJointState(const JointState &msg)
+    {
+        Angles sample;
+        if (!read_gimbal_position(msg, sample.pitch, sample.yaw) ||
+            sample.pitch < PITCH_MIN || sample.pitch > PITCH_MAX ||
+            std::abs(sample.yaw) > std::numeric_limits<float>::max())
+        {
+            // 无效反馈不能刷新超时计时器，也不能用于建立保持目标。
+            return;
+        }
+        last_joint_ = Clock::now();
+        if (!controller_sub_)
+        {
+            measured_ = sample;
+        }
+    }
+
+    void onControllerState(const Gimbal &msg)
+    {
+        if (std::isfinite(msg.yaw) && std::isfinite(msg.pitch) &&
+            msg.pitch >= PITCH_MIN && msg.pitch <= PITCH_MAX)
+        {
+            // Gazebo 控制器仅以 10 Hz 发布。启动时等到连续两帧再接管，
+            // 避免 DDS 发现期间只收到孤立的一帧就开始积分。
+            const auto wall = Clock::now();
+            controller_ready_ = last_controller_ && wall - *last_controller_ <= FEEDBACK_TIMEOUT;
+            last_controller_ = wall;
+            measured_ = {msg.pitch, msg.yaw};
+        }
+    }
+
+    rclcpp_action::GoalResponse onGoal(
+        const rclcpp_action::GoalUUID &, std::shared_ptr<const Scan::Goal> goal)
+    {
+        if (active_)
+        {
+            RCLCPP_WARN(get_logger(), "已有云台扫描任务，拒绝抢占");
+            return rclcpp_action::GoalResponse::REJECT;
+        }
+
+        // 拒绝越界参数，避免静默改变请求的扫描区间或速度。
+        if (!std::isfinite(goal->yaw_speed) || !std::isfinite(goal->pitch_speed) ||
+            std::abs(goal->yaw_speed) > MAX_YAW_SPEED ||
+            std::abs(goal->pitch_speed) > MAX_PITCH_SPEED ||
+            !(PITCH_MIN <= goal->pitch_min && goal->pitch_min < goal->pitch_max &&
+              goal->pitch_max <= PITCH_MAX))
+        {
+            RCLCPP_WARN(get_logger(), "云台扫描速度或俯仰区间无效");
+            return rclcpp_action::GoalResponse::REJECT;
+        }
+        return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
+    }
+
+    rclcpp_action::CancelResponse onCancel(std::shared_ptr<Handle> handle)
+    {
+        return handle == active_ ? rclcpp_action::CancelResponse::ACCEPT
+                                 : rclcpp_action::CancelResponse::REJECT;
+    }
+
+    void onAccepted(std::shared_ptr<Handle> handle)
+    {
+        active_ = handle;
+        waiting_ = true;
+        deadline_ = Clock::now() + START_TIMEOUT;
+    }
+
+    void publishTarget(const Angles &angles, const rclcpp::Time &stamp)
+    {
+        JointState msg;
+        msg.header.stamp = stamp;
+        msg.header.frame_id = "gimbal_pitch_odom_joint";
+        msg.name = {"gimbal_pitch_joint", "gimbal_yaw_joint"};
+        msg.position = {angles.pitch, angles.yaw};
+        command_pub_->publish(msg);
+    }
+
+    void finish(const std::string &message)
+    {
+        auto result = std::make_shared<Scan::Result>();
+        result->success = false;
+        result->message = message;
+        if (active_->is_canceling())
+        {
+            active_->canceled(result);
+            RCLCPP_INFO(get_logger(), "%s", message.c_str());
+        }
+        else
+        {
+            active_->abort(result);
+            RCLCPP_WARN(get_logger(), "%s", message.c_str());
+        }
+        active_.reset();
+    }
+
+    void advance(const Scan::Goal &goal, double dt)
+    {
+        // Gazebo 使用连续多圈角度。实车由 serial_comm 在发送前归一化。
+        target_.yaw += goal.yaw_speed * dt;
+        if (pitch_speed_ == 0.0)
         {
             return;
         }
 
-        // 只在第一次有效反馈时初始化目标角度
-        // 后续反馈不覆盖正在积分的目标角度
-        if (!received_joint_state_)
+        // 初始位置可能在指定区间外。按请求速率进入区间，避免一步跳到边界。
+        if (target_.pitch <= goal.pitch_min)
         {
-            // 初始角度超出软限位时等待处理，避免直接跳到限位位置
-            // yaw 保留多圈值，但必须能够表示为当前使用的 fp32 类型
-            // std::numeric_limits<fp32>::max() 是获取 fp32 类型的最大表示值
-            if (pitch_position < PITCH_MIN || pitch_position > PITCH_MAX ||
-                std::abs(yaw_position) > std::numeric_limits<fp32>::max())
-            {
-                RCLCPP_WARN_THROTTLE(
-                    this->get_logger(), *this->get_clock(), 1000,
-                    "初始云台角度超出允许范围，等待有效反馈!");
-                return;
-            }
-
-            cmd_gimbal_joint_field.pitch = pitch_position;
-            cmd_gimbal_joint_field.yaw = yaw_position;
-
-            // 先用固定速度演示，后面再改成扫描任务参数
-            cmd_gimbal_joint_field.yaw_vel = YAW_SCAN_SPEED;
-            cmd_gimbal_joint_field.pitch_vel =
-                cmd_gimbal_joint_field.pitch >= PITCH_MAX ? // 上限处反转初始扫描方向
-                -PITCH_SCAN_SPEED : PITCH_SCAN_SPEED;
-
-            last_update_ = this->now();
-
-            RCLCPP_INFO(this->get_logger(),"开始扫描，pitch=%.3f，yaw=%.3f",cmd_gimbal_joint_field.pitch,cmd_gimbal_joint_field.yaw);
+            pitch_speed_ = std::abs(pitch_speed_);
         }
-
-        last_joint_state_time_ = std::chrono::steady_clock::now();
-        received_joint_state_ = true;
+        else if (target_.pitch >= goal.pitch_max)
+        {
+            pitch_speed_ = -std::abs(pitch_speed_);
+        }
+        const double next = target_.pitch + pitch_speed_ * dt;
+        target_.pitch = pitch_speed_ > 0.0 ? std::min<double>(next, goal.pitch_max)
+                                           : std::max<double>(next, goal.pitch_min);
     }
 
-    void timer1_callback()
+    void update()
     {
-        auto now = this->now();
-
-        // 积分使用节点的 ROS 时间；暂停、回跳或异常跨度由后面的 dt 条件处理。
-        fp32 dt = (now - last_update_).seconds();
-        last_update_ = now;
-
-        // 尚未得到有效反馈时，等待初始化
-        if (!received_joint_state_)
+        if (!active_)
         {
             return;
         }
 
-        // 反馈新鲜度使用单调时钟，不受 ROS 时间暂停或回跳影响。
-        std::chrono::steady_clock::time_point steady_now = std::chrono::steady_clock::now();
-
-        bool joint_state_fresh =
-            received_joint_state_ &&
-            (steady_now - last_joint_state_time_ <=
-                JOINT_STATE_TIMEOUT);
-
-        if (!joint_state_fresh)
+        // 取消和失联检测不依赖 /clock。即使暂停仿真也能取消。
+        if (active_->is_canceling())
         {
-            // 反馈超时停止推进目标，但不直接停止发布仍有效的目标位置。
-            stop_input();
-
-            if (!scan_fault_)
-            {
-                scan_fault_ = true;
-
-                RCLCPP_WARN(this->get_logger(),"云台反馈超时，停止推进扫描目标!");
-            }
-        }
-
-        // 非有限目标或速度不参与积分，也不发送给下位机
-        if (!std::isfinite(cmd_gimbal_joint_field.yaw) ||
-            !std::isfinite(cmd_gimbal_joint_field.pitch) ||
-            !std::isfinite(cmd_gimbal_joint_field.yaw_vel) ||
-            !std::isfinite(cmd_gimbal_joint_field.pitch_vel))
-        {
-            stop_input();
-            scan_fault_ = true;
-            RCLCPP_ERROR_THROTTLE(
-                this->get_logger(), *this->get_clock(), 1000,
-                "云台目标或速度无效，停止发布扫描命令!");
+            holdIfFresh();
+            finish("云台扫描已取消");
             return;
         }
 
-        // 角度积分
-        // 暂停时 dt 为零；时间回跳或异常跨越时跳过本次积分
-        // 故障后保持停止，避免边界换向重新启动 pitch
-        if (!scan_fault_ && dt > 0.0 && dt <= 0.1)
+        if (!fresh())
         {
-            cmd_gimbal_joint_field.yaw_vel = std::clamp(
-                cmd_gimbal_joint_field.yaw_vel,
-                -MAX_YAW_SPEED,
-                MAX_YAW_SPEED
-            );
-
-            cmd_gimbal_joint_field.pitch_vel = std::clamp(
-                cmd_gimbal_joint_field.pitch_vel,
-                -MAX_PITCH_SPEED,
-                MAX_PITCH_SPEED
-            );
-
-            // 直接累积多圈绝对 yaw，不折返或归一化到 [-pi, pi]。
-            cmd_gimbal_joint_field.yaw +=
-                cmd_gimbal_joint_field.yaw_vel * dt;
-
-            cmd_gimbal_joint_field.pitch +=
-                cmd_gimbal_joint_field.pitch_vel * dt;
-
-            // pitch 到达软限位后往返，yaw 继续同向转圈
-            if (cmd_gimbal_joint_field.pitch_vel > 0.0f &&
-                cmd_gimbal_joint_field.pitch >= PITCH_MAX)
+            if (!waiting_)
             {
-                cmd_gimbal_joint_field.pitch = PITCH_MAX;
-                cmd_gimbal_joint_field.pitch_vel =
-                    -cmd_gimbal_joint_field.pitch_vel;
+                finish(jointsFresh() ? "仿真云台控制器反馈中断超过 200 ms"
+                                     : "云台关节反馈中断超过 200 ms");
             }
-            else if (cmd_gimbal_joint_field.pitch_vel < 0.0f &&
-                     cmd_gimbal_joint_field.pitch <= PITCH_MIN)
+            else if (Clock::now() >= deadline_)
             {
-                cmd_gimbal_joint_field.pitch = PITCH_MIN;
-                cmd_gimbal_joint_field.pitch_vel =
-                    -cmd_gimbal_joint_field.pitch_vel;
+                finish("等待有效云台反馈超时");
             }
-        }
-
-        if (!std::isfinite(cmd_gimbal_joint_field.yaw) ||
-            !std::isfinite(cmd_gimbal_joint_field.pitch))
-        {
-            stop_input();
-            scan_fault_ = true;
-            RCLCPP_ERROR_THROTTLE(
-                this->get_logger(), *this->get_clock(), 1000,
-                "云台积分目标无效，停止发布扫描命令!");
             return;
         }
 
-        // 在发布前执行最终 pitch 软限幅
-        cmd_gimbal_joint_field.pitch = std::clamp(
-            cmd_gimbal_joint_field.pitch,
-            PITCH_MIN,
-            PITCH_MAX
-        );
+        const auto stamp = now();
+        const auto goal = active_->get_goal();
+        if (waiting_)
+        {
+            target_ = measured_;
+            pitch_speed_ = goal->pitch_speed;
+            last_update_ = stamp;
+            elapsed_ = 0.0;
+            waiting_ = false;
+            RCLCPP_INFO(get_logger(), "开始云台扫描，yaw=%.3f，pitch=%.3f", target_.yaw, target_.pitch);
+        }
 
-        // 对外发送绝对位置目标；yaw_vel、pitch_vel 只用于本节点积分，不作为速度字段发送。
-        auto joint_state_msg = sensor_msgs::msg::JointState();
+        const double dt = (stamp - last_update_).seconds();
+        last_update_ = stamp;
+        if (dt > 0.0 && dt <= 0.1)
+        {
+            advance(*goal, dt);
+            elapsed_ += dt;
+        }
+        if (!std::isfinite(target_.yaw) || !std::isfinite(target_.pitch) ||
+            std::abs(target_.yaw) > std::numeric_limits<float>::max() ||
+            target_.pitch < PITCH_MIN || target_.pitch > PITCH_MAX)
+        {
+            finish("云台扫描目标无效");
+            return;
+        }
+        publishTarget(target_, stamp);
 
-        joint_state_msg.header.stamp = now;
-        joint_state_msg.header.frame_id = "gimbal_pitch_odom_joint";
-
-        joint_state_msg.name.push_back("gimbal_pitch_joint");
-        joint_state_msg.name.push_back("gimbal_yaw_joint");
-
-        joint_state_msg.position.push_back(cmd_gimbal_joint_field.pitch);
-
-        joint_state_msg.position.push_back(cmd_gimbal_joint_field.yaw);
-
-        joint_state_pub_->publish(joint_state_msg);
+        auto feedback = std::make_shared<Scan::Feedback>();
+        feedback->target_yaw = target_.yaw;
+        feedback->target_pitch = target_.pitch;
+        feedback->current_yaw = measured_.yaw;
+        feedback->current_pitch = measured_.pitch;
+        feedback->elapsed_time = elapsed_;
+        active_->publish_feedback(feedback);
     }
 
-    rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_state_sub_;
-
-    rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_state_pub_;
-
-    rclcpp::TimerBase::SharedPtr timer1_;
-
-    // 目标角度、角速度结构
-    struct
-    {
-        fp32 yaw{0.0f};
-        fp32 pitch{0.0f};
-        fp32 yaw_vel{0.0f};
-        fp32 pitch_vel{0.0f};
-    } cmd_gimbal_joint_field;
-
+    rclcpp::Subscription<JointState>::SharedPtr state_sub_;
+    rclcpp::Subscription<Gimbal>::SharedPtr controller_sub_;
+    rclcpp::Publisher<JointState>::SharedPtr command_pub_;
+    rclcpp_action::Server<Scan>::SharedPtr server_;
+    rclcpp::TimerBase::SharedPtr timer_;
+    std::shared_ptr<Handle> active_;
+    bool waiting_{false};
+    bool controller_ready_{false};
+    Clock::time_point deadline_;
+    std::optional<Clock::time_point> last_joint_;
+    std::optional<Clock::time_point> last_controller_;
+    Angles measured_;
+    Angles target_;
+    double pitch_speed_{0.0};
     rclcpp::Time last_update_;
-
-    // 首次有效反馈后才允许推进目标；scan_fault_ 为锁存故障，反馈恢复不会自动清除它。
-    bool received_joint_state_{false};
-    bool scan_fault_{false};
-
-    std::chrono::steady_clock::time_point last_joint_state_time_{std::chrono::steady_clock::now()};
-
-    const std::chrono::milliseconds JOINT_STATE_TIMEOUT = 200ms;
+    double elapsed_{0.0};
 };
 
-int main(int argc, char ** argv)
+int main(int argc, char **argv)
 {
-    rclcpp::init(argc,argv);
+    rclcpp::init(argc, argv, rclcpp::InitOptions(), rclcpp::SignalHandlerOptions::None);
+    std::signal(SIGINT, request_stop);
+    std::signal(SIGTERM, request_stop);
 
-    rclcpp::spin(std::make_shared<Gimbal_Scan_Node>());
-
+    auto node = std::make_shared<GimbalScanServer>();
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    while (rclcpp::ok() && !stop_requested.test())
+    {
+        executor.spin_once(10ms);
+    }
+    node->stop();
     rclcpp::shutdown();
     return 0;
 }

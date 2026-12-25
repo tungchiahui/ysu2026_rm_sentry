@@ -8,6 +8,7 @@
 #include <vector>
 #include "behaviortree_cpp/bt_factory.h"
 #include "behavior_manager/bt_nodes/chassis_spin_action.hpp"
+#include "behavior_manager/bt_nodes/gimbal_scan_action.hpp"
 #include "behavior_manager/bt_nodes/navigate_to_pose_action.hpp"
 
 #include "ament_index_cpp/get_package_share_directory.hpp"
@@ -33,6 +34,8 @@ int main(int argc, char **argv)
     // 注册 XML 标签和对应的 C++ 类，同时传入 ROS 节点
     BT::BehaviorTreeFactory factory;
     factory.registerNodeType<ChassisSpinAction>("ChassisSpin", node);
+    factory.registerNodeType<GimbalScanAction>(
+        "GimbalScan", node, std::make_shared<GimbalScanAction::Context>());
     factory.registerNodeType<NavigateToPoseAction>(
         "NavigateToPose", node, std::make_shared<NavigateToPoseAction::NavigationContext>());
 
@@ -45,7 +48,7 @@ int main(int argc, char **argv)
 
         // 不传参数时加载安装目录中的测试树；bt_xml_file 可指定其他 XML 路径。
         // 若安装文件是副本，源码 XML 修改后需重新安装，也可用参数直接加载源码文件。
-        const auto bt_xml_file = node->declare_parameter<std::string>("bt_xml_file",package_share + "/behavior_trees/spin_test.xml");
+        const auto bt_xml_file = node->declare_parameter<std::string>("bt_xml_file",package_share + "/behavior_trees/test/spin_test.xml");
 
         RCLCPP_INFO(node->get_logger(),"加载行为树文件：%s",bt_xml_file.c_str());
 

@@ -1,6 +1,6 @@
 # behavior_manager
 
-上层行为树使用 BehaviorTree.CPP 4 调度导航和底盘自旋。Nav2 负责规划、跟踪和恢复，[fake_vel_transform](../pb2025_sentry_nav/fake_vel_transform) 合成导航速度与附加自旋速度，向仿真底盘发布 `cmd_vel`。
+上层行为树使用 BehaviorTree.CPP 4 调度导航、底盘自旋和云台扫描。Nav2 负责规划、跟踪和恢复，[fake_vel_transform](../pb2025_sentry_nav/fake_vel_transform) 合成导航速度与附加自旋速度，向底盘发布 `cmd_vel`。云台扫描通过 `cmd_gimbal_joint` 单独发布位置目标。
 
 **首次运行请显式选择 `navigation_test.xml`。** 省略 `bt_xml_file` 会执行原有的 `spin_test.xml`，底盘将以 1 rad/s 自旋，最长 10 分钟。
 
@@ -10,11 +10,11 @@
 
 ### 1.1 编译和环境
 
-首次使用需先按 [导航工程说明](../pb2025_sentry_nav/README.md) 装好依赖并编译整个工作区。定位使用的 [先验点云](../pb2025_sentry_nav/pb2025_nav_bringup/pcd/simulation/readme.md) 未纳入 Git，需确认 `rmuc_2025.pcd` 已放到对应目录。已有完整工作区时，单独编译本包即可。
+首次使用需先按 [导航工程说明](../pb2025_sentry_nav/README.md) 装好依赖并编译整个工作区。定位使用的 [先验点云](../pb2025_sentry_nav/pb2025_nav_bringup/pcd/simulation/readme.md) 未纳入 Git，需确认 `rmuc_2025.pcd` 已放到对应目录。已有完整工作区且已编译 `rmoss_interfaces` 时，单独编译本包即可。
 
 ```bash
 source /opt/ros/humble/setup.bash
-colcon build --symlink-install --packages-select behavior_manager
+colcon build --symlink-install --packages-up-to behavior_manager
 ```
 
 每个仿真终端都先执行下面的命令。使用独立的 ROS 域和 Gazebo 分区，避免与其他机器人共用话题。
@@ -57,22 +57,25 @@ ros2 action list -t | grep navigate_to_pose
 ```bash
 tree=navigation_test.xml
 ros2 launch behavior_manager behavior_manager_sim.launch.py \
-  bt_xml_file:="$(ros2 pkg prefix --share behavior_manager)/behavior_trees/$tree"
+  bt_xml_file:="$(ros2 pkg prefix --share behavior_manager)/behavior_trees/test/$tree"
 ```
 
-[仿真入口](launch/behavior_manager_sim.launch.py) 设置 `use_sim_time:=true`，并调用[通用入口](launch/behavior_manager.launch.py) 启动行为树和自旋服务。导航成功时可看到 `导航任务已结束，结果状态码=4`。树退出后自旋服务仍会运行，按 Ctrl+C 结束该 launch，再切换 XML，避免启动两个同名服务。
+[仿真入口](launch/behavior_manager_sim.launch.py) 设置 `use_sim_time:=true`，并调用[通用入口](launch/behavior_manager.launch.py) 启动行为树、底盘自旋和云台扫描服务。导航成功时可看到 `导航任务已结束，结果状态码=4`。树退出后两个服务仍会运行，按 Ctrl+C 结束该 launch，再切换 XML，避免启动两个同名服务。
 
-调试 XML 时可直接指定 `bt_xml_file:="$PWD/src/behavior_manager/behavior_trees/$tree"`。三个单点示例使用同一个目标，连续测试前先把机器人移回起点附近，否则下一棵树可能立即到达。
+调试 XML 时可直接指定 `bt_xml_file:="$PWD/src/behavior_manager/behavior_trees/test/$tree"`。各单点示例使用同一个目标，连续测试前先把机器人移回起点附近，否则下一棵树可能立即到达。
 
 ## 2. 示例行为树
 
 | 文件 | 执行过程 |
 | --- | --- |
-| [navigation_test.xml](behavior_trees/navigation_test.xml) | 前往 `(1.5, 0)`，把剩余距离、导航时间和恢复次数写入黑板 |
-| [navigation_then_spin.xml](behavior_trees/navigation_then_spin.xml) | 导航成功后以 1 rad/s 自旋 10 秒，再取消自旋 |
-| [navigation_with_spin.xml](behavior_trees/navigation_with_spin.xml) | 同时启动导航和自旋。导航到达后取消自旋，任一分支失败会中断另一分支 |
-| [patrol_test.xml](behavior_trees/patrol_test.xml) | 循环访问 `(1.5, 0) → (1.5, -3.5) → (0, -3.5)`。每点等待 3 秒，任一点失败则退出 |
-| [spin_test.xml](behavior_trees/spin_test.xml) | 仅自旋，验证自旋服务与取消流程，无需 Nav2 Action 服务 |
+| [navigation_test.xml](behavior_trees/test/navigation_test.xml) | 前往 `(1.5, 0)`，把剩余距离、导航时间和恢复次数写入黑板 |
+| [navigation_then_spin.xml](behavior_trees/test/navigation_then_spin.xml) | 导航成功后以 1 rad/s 自旋 10 秒，再取消自旋 |
+| [navigation_with_spin.xml](behavior_trees/test/navigation_with_spin.xml) | 同时启动导航和自旋。导航到达后取消自旋，任一分支失败会中断另一分支 |
+| [patrol_test.xml](behavior_trees/test/patrol_test.xml) | 循环访问 `(1.5, 0) → (1.5, -3.5) → (0, -3.5)`。每点等待 3 秒，任一点失败则退出 |
+| [spin_test.xml](behavior_trees/test/spin_test.xml) | 仅自旋，需运行 `fake_vel_transform`，无需导航目标 |
+| [gimbal_scan_test.xml](behavior_trees/test/gimbal_scan_test.xml) | 保持初始俯仰角，以 1 rad/s 水平扫描 10 秒。仿真只需启动 Gazebo 并播放 |
+| [navigation_with_scan.xml](behavior_trees/test/navigation_with_scan.xml) | 导航到 `(1.5, 0)`，同时水平扫描并在 ±0.2 rad 内往返俯仰 |
+| [navigation_with_spin_scan.xml](behavior_trees/test/navigation_with_spin_scan.xml) | 导航到 `(1.5, 0)`，底盘附加自旋 1 rad/s，云台扫描 -1 rad/s |
 
 坐标均为 `map` 系下的米。更换场地后需重新选点。BT.CPP 的 `Sleep` 按主机时间计时，仿真暂停或运行较慢时，等待时间与 `/clock` 的增量会不同。
 
@@ -102,7 +105,44 @@ ros2 launch behavior_manager behavior_manager_sim.launch.py \
 
 ### ChassisSpin
 
-[自旋叶子](include/behavior_manager/bt_nodes/chassis_spin_action.hpp) 接收必填的 `spin_speed`，单位 rad/s。[服务端](src/servers/chassis_spin_server.cpp) 将指令限制在 ±3 rad/s，并持续发布 `cmd_spin`。该任务不会自行成功，速度设为 0 也不会结束。需要限时自旋时，用 `Parallel` 配合 `Sleep`，参考 [navigation_then_spin.xml](behavior_trees/navigation_then_spin.xml)。
+[自旋叶子](include/behavior_manager/bt_nodes/chassis_spin_action.hpp) 接收必填的 `spin_speed`，单位 rad/s。[服务端](src/servers/chassis_spin_server.cpp) 将指令限制在 ±3 rad/s，并持续发布 `cmd_spin`。该任务不会自行成功，速度设为 0 也不会结束。需要限时自旋时，用 `Parallel` 配合 `Sleep`，参考 [navigation_then_spin.xml](behavior_trees/test/navigation_then_spin.xml)。
+
+### GimbalScan
+
+[扫描叶子](include/behavior_manager/bt_nodes/gimbal_scan_action.hpp) 发送 [GimbalScan](action/GimbalScan.action) 目标到相对 Action 名 `gimbal_scan`。[服务端](src/servers/gimbal_scan_server.cpp) 空闲时不发布指令，同一时刻只接受一个目标。测试时关闭手柄等其他向 `cmd_gimbal_joint` 发布指令的节点。
+
+```xml
+<GimbalScan yaw_speed="1.0" pitch_speed="0.3" pitch_min="-0.2" pitch_max="0.2"/>
+```
+
+| 输入 | 单位 | 说明 |
+| --- | --- | --- |
+| `yaw_speed` | rad/s | 必填，范围 [-10, 10]，正负号决定方向 |
+| `pitch_speed` | rad/s | 范围 [-1, 1]，默认 0 保持起始俯仰角。非零时按初始方向往返 |
+| `pitch_min`、`pitch_max` | rad | 默认 -0.46 和 0.46。区间不得超出这两个软件限位，下限须小于上限 |
+
+非有限值、越界参数和抢占请求会被拒绝。每次从最新角度开始，俯仰初值在扫描区间外时按给定速率进入区间。服务端以 10 ms 为周期，按 ROS 时钟积分，跳过回跳和超过 0.1 秒的时间步。Action 反馈包含目标角、实测角及累计积分时间。
+
+- **仿真**使用 `joint_states` 检查有效关节反馈，使用 `robot_base/gimbal_state` 获取 Gazebo 控制器的 IMU 角。启动时先等到两帧间隔不超过 200 ms 的有效控制器反馈。底盘旋转后，IMU 的连续 Yaw 与关节相对角会不同。
+- **实车**使用 `serial/gimbal_joint_state` 中的机械关节角。串口发送前将 Yaw 归一化到 [-π, π)。两端的扫描角速度分别相对于各自的控制坐标系，反向等速指令不保证云台在世界系静止。
+
+首次等待有效反馈最多 2 秒，运行中任一必需反馈中断超过 200 ms 后中止。两种超时都按单调时钟计时，恢复反馈后需重新发起任务。取消时若已开始扫描且反馈有效，服务端发送一次最新实测角作为保持目标，随后停止发布。反馈过期时直接停止发布。取消结果不代表机构已停稳。
+
+三个扫描示例在首次下发任务前等待 1 秒，给 DDS 留出建立应答通道的时间，这段等待不计入扫描时长。扫描持续到取消或故障。两个并行导航扫描示例在到点后取消其余任务，任一分支失败或主机时间达到 30 秒时中断整棵树并请求取消。若目标答复丢失，客户端可能无法取得句柄，需另行确认服务端状态。
+
+在已启动串口、确认云台反馈和控制权后，实车单独扫描使用以下命令。运行含导航的示例前请按实车地图调整坐标并启动 Nav2。
+
+```bash
+source install/setup.bash
+ros2 launch behavior_manager behavior_manager.launch.py \
+  bt_xml_file:="$PWD/src/behavior_manager/behavior_trees/test/gimbal_scan_test.xml"
+```
+
+在工作区根目录执行自动化测试。测试在独立命名空间模拟反馈，不连接实车。
+
+```bash
+colcon test --packages-select behavior_manager --ctest-args -R test_gimbal_scan --output-on-failure
+```
 
 ### 中断与退出
 
