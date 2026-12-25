@@ -11,12 +11,13 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "behavior_manager/action/chassis_spin.hpp"
+#include "behavior_manager/common/remote_action_task.hpp"
 
 using namespace std::chrono_literals;
 
 // BT 自旋叶子：通过 ROS Action 把启动、运行检查和停止转为对远端自旋服务的请求。
 // 使用异步请求与 future，不在 tick 中阻塞等待；答复回调需要入口持续处理 ROS 事件。
-class ChassisSpinAction : public BT::StatefulActionNode
+class ChassisSpinAction : public BT::StatefulActionNode, public RemoteActionTask
 {
 public:
     ChassisSpinAction(
@@ -36,14 +37,14 @@ public:
     }
 
     // 入口启动时，等待服务端被发现
-    bool waitForServer(std::chrono::seconds timeout)
+    bool waitForServer(std::chrono::seconds timeout) override
     {
         return chassis_spin_action_client_->wait_for_action_server(timeout);
     }
 
     // 供入口判断本次请求是否无需继续等待：未发起、发送异常、被拒绝或已收到任意终态。
     // 这是通信收尾状态，不等同于任务成功，也不是底盘实测速度为零的确认。
-    bool isTaskFinished() const
+    bool isTaskFinished() const override
     {
         return !cancel_state_ || cancel_state_->finished.load();
     }
@@ -109,7 +110,14 @@ private:
             return BT::NodeStatus::FAILURE;
         }
 
-        // 清理上一次执行保存的本地查询状态；旧回调仍持有各自捕获的 CancelState。
+        // 上次 halt 的取消可能仍在路上，不能覆盖尚未收尾的任务。
+        if (!isTaskFinished())
+        {
+            RCLCPP_WARN(node_->get_logger(), "上一次自旋任务尚未结束");
+            return BT::NodeStatus::FAILURE;
+        }
+
+        // 清理上一次执行保存的本地查询状态。
         goal_handle_.reset();
         goal_future_ = {};
         result_future_ = {};

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="PatrolTest">
+    <BehaviorTree ID="PatrolTest">
+        <!-- rmuc_2025 仿真示例，每点停留 3 秒，任一点导航失败则退出巡逻。 -->
+        <Repeat num_cycles="-1">
+            <Sequence>
+                <NavigateToPose x="1.5" y="0.0"/>
+                <Sleep msec="3000"/>
+                <NavigateToPose x="1.5" y="-3.5"/>
+                <Sleep msec="3000"/>
+                <NavigateToPose x="0.0" y="-3.5"/>
+                <Sleep msec="3000"/>
+            </Sequence>
+        </Repeat>
+    </BehaviorTree>
+</root>

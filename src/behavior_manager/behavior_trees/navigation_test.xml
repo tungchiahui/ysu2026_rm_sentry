@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<root BTCPP_format="4" main_tree_to_execute="NavigationTest">
+    <BehaviorTree ID="NavigationTest">
+        <!-- 示例点位取自 rmuc_2025 仿真地图，切换地图时需重新确认。 -->
+        <NavigateToPose x="1.5" y="0.0" yaw="0.0" frame_id="map"
+                        distance_remaining="{remaining_distance}"
+                        navigation_time="{nav_time}"
+                        number_of_recoveries="{recoveries}"/>
+    </BehaviorTree>
+</root>
